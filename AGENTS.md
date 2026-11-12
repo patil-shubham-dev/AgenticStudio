@@ -71,6 +71,9 @@ window that can use any model available, prioritizing the user's free-tier API k
 
 ## Local tooling
 
-- Ghidra 12.2 + JDK 21 (Temurin) at `C:\Users\SHUBHAM\tools\` — for native analysis
-  of Electron binaries (see `tools/README.md` if present).
-- REA (reverse-engineering MCP) available in-session for binary/ASAR analysis.
+- Ghidra 12.2 at `C:\Users\SHUBHAM\tools\ghidra_12.2_PUBLIC\` with JDK 25
+  (`C:\Users\SHUBHAM\tools\jdk-25.0.5+8\`, `JAVA_HOME` set for the user) — launch
+  via `ghidra-run` (GUI) or `ghidra-headless` (analyzeHeadless) on PATH. JDK 21 is
+  also installed but Ghidra 12.2 requires 25+. For native analysis of Electron
+  binaries; REA (reverse-engineering MCP) available in-session for binary/ASAR
+  analysis.
