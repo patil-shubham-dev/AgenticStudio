@@ -1,0 +1,16 @@
+{
+  "probeModel": {
+    "providerID": "opencode",
+    "id": "iceman-free",
+    "name": "Iceman Free"
+  },
+  "oneShot": {
+    "ok": false,
+    "latencyMs": 2206,
+    "error": "Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go",
+    "tag": "ProviderRequestError",
+    "status": 429,
+    "reason": "rate_limit",
+    "retryAfterMs": 15777000
+  }
+}

@@ -278,6 +278,80 @@ Auxiliary single-shot completions (side questions, quick rewrites) may use
   minor versions; feature-detect and keep the session path primary.
 - The session runner always runs the (restricted) agent loop — slight overhead and
   instruction assembly remain; acceptable, and the deny-all agent makes it safe.
+
+---
+
+## 12. PoC results (executed 2026-11-13)
+
+Artifacts: `poc/opencode/` (`poc.mjs` full run, `poc-lifecycle.mjs` no-inference pass,
+`probe-free.mjs` quota probe, `opencode.jsonc` isolated chat-agent config, results
+JSONs). Isolation invariants held in every run: user's `~/.config/opencode/` and
+`~/.local/state/opencode/service.json` hash-verified unchanged; only
+`openclaude-poc-*` sessions created and deleted; user's own service (pid 32408, port
+28894) kept running untouched throughout.
+
+### 12.1 Validated
+
+| Item | Result |
+|---|---|
+| Installed version | v2.2.6 (service API + `@opencode/client@2.2.7`) |
+| Private app-owned service | `Service.ensure({command:[EXE,"serve","--service","--port",<free>], env:{XDG_STATE_HOME:<app-dir>/xdg-state}, file:<app-dir>/xdg-state/opencode/service.json})` — starts, healthy, stops cleanly; registration isolated from the user's (`xdg-state/` removed after stop) |
+| Fixed managed port | `serve --service` defaults to **28894** (collides with the user's service); explicit `--port N` in the spawn command works; official knob is `opencode service set port <port>` |
+| Windows spawn | plain `spawn("opencode")` fails; use the real exe `%APPDATA%\npm\node_modules\@opencode\cli\bin\opencode.exe` (npm shim `opencode.cmd` wraps it). Client spawns with `{...process.env, ...env}` + inherited cwd |
+| Dynamic discovery | fully dynamic: 43 → **44 models** across runs, **11 free** (`*-free` ids incl. `deepseek-v4.1-flash-free`, `glm-5.3-flash-free`); a new free model (`longcat-2.5-free`) appeared between runs with zero code changes. Catalog fields: name, cost, limit, capabilities, variants, type, enabled |
+| Model ref shape | `Model.Ref` = `{providerID, id}` (NOT `{providerID, model}` — client throws `InvalidRequestError: Missing key ["model"]["id"]` otherwise) |
+| Session lifecycle | `session.create` (title/agent/model) → `session.prompt` (text) → `session.interrupt` → `session.remove` all accepted; steering delivery observed (`"delivery":"steer"`) when prompting a busy session |
+| SSE event stream | **subscribe UNFILTERED** — `event.subscribe({types:[...]})` delivered **0 events** in v2.2.6 (filter semantics incompatible); unfiltered subscribe delivers: `session.created`, `session.deleted`, `project.updated`, `config.updated`, `mcp.status.changed`, `provider.updated`, `model.updated`, `agent.updated`, `command.updated`, `skill.updated`, `vcs.branch.updated`, `mcp.resources.changed`, `session.tool.failed`, `session.instructions.updated`. Create → `session.created`; remove → `session.deleted` |
+| Usage limits endpoint | `usage.limits()` → `{workspace:{id,name,usageURL}, budgets:[]}` (org metadata; does NOT surface the gateway rate-limit state) |
+| Rate limiting (live) | free gateway quota is **gateway-level, not per-model**: `ProviderRequestError` `{status:429, reason:"rate_limit", retryAfterMs:16071000}` — message "Free usage limit reached … subscribe to OpenCode Go". Confirmed with a second free model (`iceman-free`) after `deepseek-v4.1-flash-free` 429'd. `retryAfterMs` ≈ 4.4h — the integration MUST surface quota state and honor `retryAfterMs` |
+| Error paths | one-shot `generate.text` throws the 429 synchronously; `session.prompt` delivers and resolves, execution failure surfaces async (no failure event observed with the filtered subscription — re-verify unfiltered after quota reset) |
+
+### 12.2 Findings that change the recommended architecture
+
+1. **App-owned private service is the right isolation model** (validated): cwd =
+   app-data config dir, `XDG_STATE_HOME` redirected, explicit `--port`, full exe
+   path on Windows. Zero mutations to the user's OpenCode (hash-verified).
+2. **Event subscription must be unfiltered** (validated): server-side `types`
+   filtering silently dropped everything in v2.2.6. Subscribe to everything, filter
+   client-side, treat event names as version-sensitive (`session.created`,
+   `session.deleted` confirmed; delta/usage/interrupt names pending live run).
+3. **Project-local agent config caveat (open question):** the minimal `chat` agent
+   defined in the service cwd's `opencode.jsonc` (`agents.chat`, schema-validated
+   shape) was NOT discovered via `agent.list()`, and sessions created with no agent
+   field show `agent: null` — project-local agents may need a different discovery
+   path (e.g. `.opencode/agent/*.md` or global-config merge). Minimization fallback
+   used: session-level `permissions` deny-all + prompt prefix. Re-test after quota
+   reset; check the `session.created` event's agent field.
+4. **Quota handling is a first-class requirement** (validated live): 429 shape,
+   `retryAfterMs` (~4.4h), gateway-level pool. Surface quota state in the UI, honor
+   `retryAfterMs`, never blind-retry; keep other free-key providers (Groq / Gemini /
+   GitHub Models / Mistral / Cerebras / SambaNova) as fallback routes.
+
+### 12.3 Blocked / pending (external)
+
+- **Live text-delta streaming capture** is the one remaining unvalidated piece:
+  every inference call in all runs hit the gateway-level 429 (quota pre-exhausted,
+  ~4.4h window). The SSE pipeline itself is validated end-to-end (connect,
+  `server.connected`, event delivery, event names) — only delta/usage/completion
+  payloads await a live run.
+- **Re-run when quota resets** (fully automated incl. cleanup):
+  `cd poc/opencode && node poc.mjs` (~2 min; writes `poc-results.json`). If the
+  gateway is still 429, the script records it and still completes cleanup.
+- Harness-restart flakiness note: OpenCode session-server restarts killed several
+  PoC runs mid-flight; the final pattern (detached run + guaranteed-cleanup script)
+  survived. Orphan rule: kill only `opencode.exe` processes whose CommandLine
+  matches `--port` (the user's own service runs plain `serve --service`).
+
+### 12.4 Recommended integration architecture (final)
+
+App spawns its **own private OpenCode service** (cwd = app-owned config dir with the
+minimal chat-agent config; isolated `XDG_STATE_HOME`; explicit free port; real exe
+path) → official client (`@opencode/client`) → **unfiltered SSE** + client-side
+normalization into the app's stream contract → session-per-conversation with
+`permissions` deny-all → `usage.limits` + quota/429 handling surfaced in UI →
+`session.remove` teardown. The existing `harness/packages/opencode-bridge` (zero-dep
+loopback HTTP + SSE) is the natural home for the adapter. The renderer never sees
+credentials; `service.json` files are secrets.
 - `generate/text` takes a single prompt string (not a messages array) → multi-turn
   conversation must use sessions; do not emulate history by string concatenation.
 - Version coupling: client and API move together (2.2.x today); compat predicate +
