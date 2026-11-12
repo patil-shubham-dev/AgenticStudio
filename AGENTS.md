@@ -14,9 +14,10 @@ window that can use any model available, prioritizing the user's free-tier API k
 | `features.md` | Product intent: our own engine + window, running on free keys. |
 | `SPEC.md` | Feature-by-feature spec of the Claude app surface, one test per feature, 3-part build plan. |
 | `Difference.md` | Gap analysis: SPEC vs what this repo currently implements (missing / extra / improvements). |
+| `OpenCode-Integration.md` | Investigation + integration plan for using the locally installed OpenCode (v2.2.6) as a model/provider backend. |
 | `new-2.42304.0/` | Current app source tree (New UI, recreated from Claude Desktop 2.42304.0). |
 | `OpenClaude Desktop-win32-x64/` | Packaged Windows build (gitignored artifact, do not commit). |
-| `old-2.31226.0/` | Old-UI source tree. Deleted from disk (tracked in git history). Do not restore or reference without asking. |
+| `old-2.31226.0/` | Removed old-UI tree — deletion committed (`0dee8b0`); history retains it. Do not restore. |
 
 ## Build & test
 
@@ -64,8 +65,8 @@ window that can use any model available, prioritizing the user's free-tier API k
 - Comments explain why, not what. No dead code, no leftover debug logging.
 - Errors are handled explicitly; no empty catch, no swallowed rejections.
 - Keep commits scoped and atomic; messages explain reasoning, not the diff.
-- Working tree note: `old-2.31226.0/` files show as deleted (unstaged). Leave that
-  deletion uncommitted unless the user decides.
+- Working tree note: the `old-2.31226.0/` removal was committed (`0dee8b0`, user-approved
+  2026-11-13); no pending deletions remain.
 - Docs (`SPEC.md`, `features.md`, `Difference.md`) are living documents: when you
   change behavior they describe, update them in the same change.
 

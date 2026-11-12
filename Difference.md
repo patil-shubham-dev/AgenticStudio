@@ -28,12 +28,12 @@ the part worth improving rather than deleting.
 | **N9 Fallback chains** | Missing — one model per session; a rate-limit fails the turn | Part 1 |
 | **N10 Provider-aware retry mapping** | Partial: `dsh-llm-retry` exists with stable failure codes, but only DeepSeek routes are wired to it | Part 1 |
 | **N11–N12 Usage/pricing/catalog for many providers** | Partial: pricing table is DeepSeek-shaped (`aliases bill as deepseek-flash`) | Part 1 |
-| **Windows computer use** | Entire `native/computer-use/**` is Swift/macOS; no Windows driver; settings page gated to darwin | Part 3 (needs your decision) |
+| **Windows computer use** | Entire `native/computer-use/**` is Swift/macOS; no Windows driver; settings page gated to darwin | Part 3 — **decided 2026-11-13: build a Win32 driver** |
 | **App auto-updater** | None ("update items have no local updater"); only per-core updates | Part 3 |
 | **Verified Windows packaging** | `app/scripts/package-win.mjs` exists, unverified on this machine; `npm run package` targets darwin-arm64; node-pty prebuilds are darwin-arm64 in the package script | Part 2 |
 | **Real Windows sandbox** | Shell commands run UNCONFINED on Windows (documented trade-off; file fence intact, read-only shell asks first) | Part 3 |
 | **Deliberately absent official features** (fine to keep absent): `/feedback /bug /share /ultrareview`, Claude-account sign-in, rich native tray popover (approximated) | Preserved absence, tested | none |
-| **`old-2.31226.0/` decision** | Deleted on disk, deletion unstaged in git | needs your call: commit the deletion or restore |
+| **`old-2.31226.0/` decision** | Removed from disk and git — deletion committed `0dee8b0` (2026-11-13) | resolved: commit the deletion |
 
 ## 2. EXTRA — in the repo, beyond the Claude app spec
 
@@ -107,11 +107,14 @@ Ranked; each is small, concrete, and preserves the §1 invariants.
 - The shipped win32-x64 build (Electron 44.4.3, app v0.2.187) proves the app runs
   on Windows today with `resources/harness/` alongside the asar.
 
-## 5. Decisions only you can make
+## 5. Decisions — ANSWERED by the user (2026-11-13)
 
-1. Which free keys do you have? (picks the N7 presets that ship wired)
-2. Local models in v1? (Ollama adapter priority)
-3. New app name/branding (currently "OpenClaude Desktop")
-4. Windows computer use: defer with a visible "macOS only" row, or build a Win32
-   driver in Part 3?
-5. `old-2.31226.0/`: commit the deletion, or restore the old-UI tree?
+1. **Free keys held:** OpenRouter, Google Gemini, Groq, GitHub Models, Mistral La
+   Plateforme, Cerebras/SambaNova → these are the N7 presets that ship wired. Plus a
+   **new requirement:** integrate the locally installed **OpenCode (v2.2.6) as a
+   model/provider backend** — investigated, see `OpenCode-Integration.md`.
+2. **Local models in v1:** Yes — Ollama/LM Studio ship in Part 1 via the
+   OpenAI-compatible adapter path.
+3. **Branding:** Keep **"OpenClaude Desktop"**.
+4. **Windows computer use:** Build a Win32 driver in Part 3 (not just a "macOS only" row).
+5. **`old-2.31226.0/`:** Commit the deletion → done, `0dee8b0`.

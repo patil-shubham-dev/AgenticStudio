@@ -54,14 +54,15 @@ or a local model.
 8. **Workflows and tasks.** Dynamic multi-phase workflows and background tasks run
    against whichever core(s) the user selected, with the same status UI.
 
-## Free keys (current assumption — confirm which you have)
+## Free keys (confirmed by the user 2026-11-13)
 
 Adapters listed in priority order; the registry shows only providers with a
 configured key:
 
 | Provider | Access | Notes |
 |---|---|---|
-| Ollama / LM Studio (local) | No key | Zero cost baseline; smallest models need feature degradation |
+| OpenCode backend (local install) | No app-side key | **v2.2.6 service**; 43 gateway models incl. free ones (`*-free`); keys stay inside OpenCode — see `OpenCode-Integration.md` |
+| Ollama / LM Studio (local) | No key | Zero cost baseline; ships in Part 1 via the OpenAI-compatible adapter |
 | Google Gemini API | Free tier | Native protocol adapter; good tool calling |
 | Groq | Free tier | OpenAI-compatible; fast; rate-limited |
 | OpenRouter | Free tier on many models | OpenAI-compatible; one key, many models |
@@ -80,8 +81,9 @@ configured key:
 - Not a pixel-perfect clone of Claude branding — same workflow, our identity.
 - No paid-key-only defaults.
 
-## Open decisions (ask the user only these)
+## Decisions (answered 2026-11-13 — see `Difference.md` §5)
 
-1. Which free keys do you actually have? (determines which adapters ship wired)
-2. Local model support priority: is Ollama integration required for v1?
-3. Package name/branding for the new app window (currently "OpenClaude Desktop").
+1. Free keys held: OpenRouter, Gemini, Groq, GitHub Models, Mistral, Cerebras/SambaNova
+   — plus the **OpenCode v2.2.6 backend** as a zero-key provider source (`OpenCode-Integration.md`).
+2. Local models: Ollama/LM Studio ship in Part 1 via the OpenAI-compatible path.
+3. Branding: keep "OpenClaude Desktop".
