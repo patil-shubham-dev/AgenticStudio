@@ -362,13 +362,23 @@ workflows + subagents + approvals on a free model end-to-end.
 ## 5. REA evidence (shipped artifact)
 
 - Subject: `OpenClaude Desktop-win32-x64/resources/app.asar`, format `asar`,
-  sha256 recorded by REA; analyzed with `analyze_javascript_application`
-  (module graph, entry points, integrity). Results are paged from retained
-  evidence rather than inlined (response >10 MB).
-- Module graph and entry-point confirmation: see the REA session evidence —
-  main process entry, preload, and renderer bundle topology match the repo's
-  `app/electron/main.cjs` + `app/index.html` + Vite renderer build.
-- The packaged build's `resources/harness/` ships the bridges described in §1.
+  sha256 `1744ce457a3a4f0bad058eb3af36580b43323a213a99eadbe757e71def6c657d`.
+- Analysis: REA `analyze_javascript_application` (CLI, 20-min budget), Evidence id
+  `ev_abb6a5631b20fd1c6c0bc91273e50666e41896aa22ae5295a0549478bf6daa48`, complete
+  record kept at `%TEMP%\opencode\rea-app-asar-utf8.json` (~237 MB; paged, not inlined).
+- **Integrity: zero contradictions.** The shipped asar is internally consistent.
+- Graph: **5136 JavaScript module nodes** from **967/967 sources retained**;
+  Electron main-process surface fully present — 5120 references into
+  `electron/*.cjs` modules, `electron/main.cjs` as the hub (797 refs), preload
+  surface present, renderer entry `index.html` + `dist/assets/*` (Vite build).
+- Known partials (honest coverage): 4 Electron-loading sources not fully
+  examined; the main renderer bundle `dist/assets/index-Cl9WbCmK.js` exhausted
+  the worker's default 1024 MiB heap during static analysis (facts from it are
+  partial, not absent — re-running with `--source-path` on first-party
+  `electron/*.cjs` + a larger heap closes this); runtime registration/reachability
+  is unproven by static analysis, as always.
+- The packaged build's `resources/harness/` ships the bridges described in §1;
+  Electron runtime is 44.4.3, app version 0.2.187.
 
 > Note: official Claude Desktop is not installed on this machine; §2 is therefore
 > anchored in the extracted official components (generators `scripts/extract-*.mjs`,
