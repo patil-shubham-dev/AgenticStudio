@@ -1,6 +1,10 @@
 /**
- * The agent's real model catalog (GET /config/providers: the providers it can
- * use with their models, and its default per provider) → Codex model/list.
+ * The agent's real model catalog → Codex model/list.
+ *
+ * 1.x serves GET /config/providers: the providers it can use with their models,
+ * and its default per provider. 2.x serves a flat model list (GET /api/model,
+ * wrapped in {location, data}) that providersFromV2 reshapes into that same
+ * shape before it reaches ModelCatalog, so one catalog reads either generation.
  *
  *   model id        "<providerID>/<modelID>" (OpenCode's own spelling)
  *   efforts         the model's OpenCode variants (low/medium/high/max …), sent back as
@@ -20,6 +24,70 @@ export function splitModel(id) {
   if (typeof id !== 'string' || !id.includes('/')) return null
   const index = id.indexOf('/')
   return { providerID: id.slice(0, index), modelID: id.slice(index + 1) }
+}
+
+/**
+ * OpenCode 2.x's catalog reshaped into the 1.x /config/providers shape
+ * ModelCatalog reads. The 2.x routes serve flat model entries wrapped in
+ * {location, data} with no provider grouping — it is rebuilt here from each
+ * entry's providerID. Nothing about providers or models is assumed: every id,
+ * name, variant and provider comes from the wire (measured on 2.2.6,
+ * poc/opencode/probe-v2-catalog.json).
+ *
+ *   models        GET /api/model — entries {providerID, modelID, name, status,
+ *                 variants: [{id, settings}], capabilities: {input: [kinds]},
+ *                 cost, limit}; headers/settings are never carried over (they
+ *                 can hold account fields)
+ *   fallbacks     `default` — GET /api/model/default ({data: {providerID,
+ *                 modelID, …}}) for the defaults map; `providerNames` — GET
+ *                 /api/provider ({data: [{id, name}]}) for display names, which
+ *                 /api/model entries carry none of. Both optional: their
+ *                 failure degrades to id-based fallbacks, never an error.
+ */
+export function providersFromV2(models, { default: defaultModel = null, providerNames = null } = {}) {
+  const list = Array.isArray(models) ? models : Array.isArray(models?.data) ? models.data : []
+  const providerTable = Array.isArray(providerNames) ? providerNames : Array.isArray(providerNames?.data) ? providerNames.data : []
+  const nameOf = (id) => {
+    const found = providerTable.find((provider) => isRecord(provider) && provider.id === id)
+    return typeof found?.name === 'string' && found.name ? found.name : undefined
+  }
+  const providers = new Map()
+  for (const entry of list) {
+    if (!isRecord(entry)) continue
+    const modelID = typeof entry.modelID === 'string' && entry.modelID ? entry.modelID : typeof entry.id === 'string' ? entry.id : null
+    const providerID = typeof entry.providerID === 'string' && entry.providerID ? entry.providerID : null
+    if (!modelID || !providerID) continue
+    const capabilities = isRecord(entry.capabilities) ? entry.capabilities : {}
+    // 2.x lists input kinds as strings ("text", "image", "pdf", "video" …); the 1.x
+    // shape is a {kind: true} map (codexModels reads .image/.pdf off it).
+    const input = Array.isArray(capabilities.input)
+      ? Object.fromEntries(capabilities.input.filter((kind) => typeof kind === 'string').map((kind) => [kind, true]))
+      : isRecord(capabilities.input) ? capabilities.input : {}
+    // 2.x variants are [{id, settings}]; the 1.x shape is a {id: settings} map —
+    // variantOf and the prompt's `variant` are variant ids either way.
+    const variants = Array.isArray(entry.variants)
+      ? Object.fromEntries(entry.variants.map((variant) => {
+          if (typeof variant === 'string' && variant) return [variant, {}]
+          return isRecord(variant) && typeof variant.id === 'string' && variant.id ? [variant.id, isRecord(variant.settings) ? variant.settings : {}] : null
+        }).filter(Boolean))
+      : isRecord(entry.variants) ? entry.variants : {}
+    let provider = providers.get(providerID)
+    if (!provider) providers.set(providerID, provider = { id: providerID, name: nameOf(providerID), models: {} })
+    provider.models[modelID] = {
+      id: modelID,
+      ...(typeof entry.name === 'string' && entry.name ? { name: entry.name } : {}),
+      ...(entry.status !== undefined ? { status: entry.status } : {}),
+      variants,
+      capabilities: { ...capabilities, input },
+      ...(isRecord(entry.limit) ? { limit: entry.limit } : {}),
+      ...(isRecord(entry.cost) ? { cost: entry.cost } : {}),
+    }
+  }
+  const defaultData = isRecord(defaultModel?.data) ? defaultModel.data : isRecord(defaultModel) ? defaultModel : null
+  const defaults = defaultData && typeof defaultData.providerID === 'string' && typeof defaultData.modelID === 'string'
+    ? { [defaultData.providerID]: defaultData.modelID }
+    : {}
+  return { providers: [...providers.values()], default: defaults }
 }
 
 export class ModelCatalog {

@@ -25,7 +25,7 @@ import { AgentServer } from './server.js'
 import { BridgeConfig, readJson, toCodexMcp, toOpencodeMcp, writeAtomic } from './config.js'
 import { appToolsServer, appToolsPrefix, SESSION_ARG } from './app-tools.js'
 import { ThreadStore } from './store.js'
-import { ModelCatalog, splitModel, variantOf, workingWindow } from './models.js'
+import { ModelCatalog, providersFromV2, splitModel, variantOf, workingWindow } from './models.js'
 import { authFile, credentialOf, providerRank, storedCredentials } from './credentials.js'
 import { freeTierActive } from './flavor.js'
 import { MIMO_TOP_RUN, Projector, actorErrorLine, actorThreadId, errorInfoOf, execSubParts, isDefaultTitle, isExecScript, mcpServerOf, messageSliceQuery, parseActorThreadId, planOf, taskPlanOf, tokenBreakdown, addBreakdown, emptyBreakdown, toolItem, turnDiff } from './projection.js'
@@ -278,7 +278,7 @@ export class Bridge {
     this.appTools = appToolsServer(env)
     this.store = new ThreadStore(stateDir)
     this.settingsFile = path.join(stateDir, 'settings.json')
-    this.catalog = new ModelCatalog(() => this.api('GET', '/config/providers', { directory: this.homeDir() }), { rank: (provider) => providerRank(provider, this.credentialContext()) })
+    this.catalog = new ModelCatalog(() => this.fetchProviders(), { rank: (provider) => providerRank(provider, this.credentialContext()) })
     this.mcpTools = new McpToolCache({ log })
     this.usageCache = new UsageCache()
     /** @type {Map<string, LiveThread>} root threads loaded here */
@@ -432,6 +432,28 @@ export class Bridge {
   async api(method, route, options = {}) {
     const server = await this.ensureServer()
     return server.request(method, route, options)
+  }
+
+  /**
+   * The model catalog's source payload, per the server's detected generation:
+   * 1.x answers GET /config/providers ({providers, default}) directly; 2.x
+   * serves a flat model list at /api/model (wrapped {location, data}) that
+   * models.js providersFromV2 reshapes into that same shape, with
+   * /api/model/default for the fallback default and /api/provider for the
+   * providers' display names. 2.x models are account-level, so no ?directory
+   * scoping is sent there (measured: the request carries none).
+   */
+  async fetchProviders() {
+    const server = await this.ensureServer()
+    if (server.apiGeneration === 'v2') {
+      const [models, fallback, providers] = await Promise.all([
+        this.api('GET', '/api/model'),
+        this.api('GET', '/api/model/default').catch(() => null),
+        this.api('GET', '/api/provider').catch(() => null),
+      ])
+      return providersFromV2(models, { default: fallback, providerNames: providers })
+    }
+    return this.api('GET', '/config/providers', { directory: this.homeDir() })
   }
 
   serverExited(info) {
