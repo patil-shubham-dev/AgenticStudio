@@ -5,6 +5,12 @@
  * and the bridge's shell wrapper as $SHELL (sandbox.js). The HTTP client
  * (request) and the global SSE stream (events) talk to it.
  *
+ * The server's API generation is detected at startup: OpenCode 2.x answers
+ * `/api/info` with JSON while its `/global/health` serves an HTML shell with
+ * HTTP 200 (measured on 2.2.6), so only a JSON probe can tell generations
+ * apart. `apiGeneration` picks the event route (/api/event vs /global/event)
+ * and, later, the per-generation routes and event vocabulary.
+ *
  * A server that exits is restarted on the next request (bounded), and the
  * SSE reader reconnects; `onRestart` lets the bridge resync live threads.
  */
@@ -17,6 +23,8 @@ import { bridgeWatch, killTree, platformSpawn } from './win-process.js'
 
 const HEALTH_TIMEOUT_MS = 60000
 const MAX_RESTARTS = 5
+
+const parseJson = (text) => { try { return JSON.parse(text) } catch { return null } }
 
 export class AgentHttpError extends Error {
   constructor(status, message, body) {
@@ -39,6 +47,20 @@ export function freePort() {
   })
 }
 
+/**
+ * The bridge's event contract is the 1.x wire shape: {type, properties} (the
+ * 1.x global stream wraps it as {directory, payload}). OpenCode 2.x events
+ * are {type, data, location?} — projected onto the same contract so event
+ * consumers keep one vocabulary to switch on. 1.x events pass through
+ * untouched; a 2.x event without data carries empty properties.
+ */
+export function normalizeEvent(event) {
+  if (!event || typeof event !== 'object' || typeof event.type !== 'string') return event
+  if (event.properties !== undefined || event.payload !== undefined) return event
+  const directory = typeof event.location?.directory === 'string' ? event.location.directory : undefined
+  return { ...event, directory, payload: { type: event.type, properties: event.data && typeof event.data === 'object' ? event.data : {} } }
+}
+
 export class AgentServer {
   /**
    * @param {{ flavor: any, binary: string, runner?: string, nodeBinary?: string, env?: Record<string, string>, log?: (line: string) => void, onExit?: (info: object) => void }} options
@@ -56,6 +78,7 @@ export class AgentServer {
     this.child = null
     this.url = null
     this.version = null
+    this.apiGeneration = null
     this.starting = null
     this.restarts = 0
     this.stopped = false
@@ -80,6 +103,9 @@ export class AgentServer {
       ...process.env,
       ...this.extraEnv,
       [envName(this.flavor, 'SERVER_PASSWORD')]: this.password,
+      // OpenCode 2.x reads <PREFIX>_PASSWORD (no SERVER_ segment); 1.x the flavor's
+      // SERVER_PASSWORD. Both set: the generation is only known after the health check.
+      [envName(this.flavor, 'PASSWORD')]: this.password,
       [envName(this.flavor, 'SERVER_USERNAME')]: this.username,
       [envName(this.flavor, 'DISABLE_AUTOUPDATE')]: '1',
     }
@@ -117,11 +143,12 @@ export class AgentServer {
     exited.then(() => { done = true })
     while (!done && Date.now() < deadline) {
       try {
-        const response = await fetch(`${url}/global/health`, { headers: { authorization: this.auth }, signal: AbortSignal.timeout(2000) })
-        if (response.ok) {
-          const health = await response.json().catch(() => ({}))
-          this.version = typeof health?.version === 'string' ? health.version : null
+        const probe = await this.probe(url)
+        if (probe) {
+          this.apiGeneration = probe.api
+          this.version = probe.version
           this.url = url
+          this.log(`[${this.flavor.id}] server api ${probe.api}${probe.version ? ` v${probe.version}` : ''} on ${url}`)
           return this
         }
       } catch {}
@@ -158,11 +185,51 @@ export class AgentServer {
     } catch { return null }
   }
 
+  /**
+   * One GET's {status, text}, or null while the request itself fails (the
+   * server is not up yet): a starting server is polled, not an error.
+   */
+  async fetchBody(url, timeoutMs = 2000) {
+    try {
+      const response = await fetch(url, { headers: { authorization: this.auth }, signal: AbortSignal.timeout(timeoutMs) })
+      return { status: response.status, text: await response.text() }
+    } catch { return null }
+  }
+
+  /**
+   * Which API generation is listening at `url`, once it is up.
+   *
+   * OpenCode 2.x answers `/api/info` with JSON (version, pid) while its
+   * `/global/health` serves an HTML shell with HTTP 200 (measured on 2.2.6),
+   * so a bare ok response cannot tell generations apart — only a JSON probe
+   * can. 1.x: /api/info does not answer with JSON and /global/health does;
+   * needing JSON there is the assumption the bridge's version detection has
+   * always relied on. null: not up yet, or no generation identified.
+   */
+  async probe(url) {
+    const info = await this.fetchBody(`${url}/api/info`)
+    if (info?.status === 200) {
+      const parsed = parseJson(info.text)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return { api: 'v2', version: typeof parsed.version === 'string' ? parsed.version : null }
+      }
+    }
+    const health = await this.fetchBody(`${url}/global/health`)
+    if (health && health.status >= 200 && health.status < 300) {
+      const parsed = parseJson(health.text)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return { api: 'v1', version: typeof parsed.version === 'string' ? parsed.version : null }
+      }
+    }
+    return null
+  }
+
   /** Ensure a running server, restarting a dead one a bounded number of times. */
   async ready() {
     if (this.child && this.url) return this
     if (this.restarts >= MAX_RESTARTS && !this.starting) throw new Error(`${this.flavor.name} keeps exiting: ${this.stderr.join('').slice(-500)}`)
-    if (!this.starting && this.version !== null) this.restarts++
+    // A restart only counts once the server had been detected up (either generation).
+    if (!this.starting && this.apiGeneration !== null) this.restarts++
     return this.start()
   }
 
@@ -194,7 +261,11 @@ export class AgentServer {
   }
 
   /**
-   * The global SSE stream (/global/event: every directory's events as {directory, payload}).
+   * The global SSE stream: every directory's events. OpenCode 2.x serves the
+   * only real event stream at /api/event (1.x: /global/event) — the route is
+   * re-read each reconnect, so a restarted server of the other generation is
+   * picked up. 2.x wire events are {type, data, location?}; they are
+   * normalized onto the bridge's {type, properties} contract below.
    * Reconnects until stop(); `onOpen` runs on each (re)connection.
    */
   events(onEvent, { onOpen = () => {} } = {}) {
@@ -206,7 +277,8 @@ export class AgentServer {
         try {
           await this.ready()
           controller = new AbortController()
-          const response = await fetch(`${this.url}/global/event`, { headers: { authorization: this.auth, accept: 'text/event-stream' }, signal: controller.signal })
+          const route = this.apiGeneration === 'v2' ? '/api/event' : '/global/event'
+          const response = await fetch(`${this.url}${route}`, { headers: { authorization: this.auth, accept: 'text/event-stream' }, signal: controller.signal })
           if (!response.ok || !response.body) throw new Error(`events answered ${response.status}`)
           delay = 200
           onOpen()
@@ -222,7 +294,7 @@ export class AgentServer {
               if (!data) continue
               let event
               try { event = JSON.parse(data) } catch { continue }
-              try { onEvent(event) } catch (error) { this.log(`event handler failed: ${error?.stack || error}`) }
+              try { onEvent(normalizeEvent(event)) } catch (error) { this.log(`event handler failed: ${error?.stack || error}`) }
             }
           }
         } catch (error) {
