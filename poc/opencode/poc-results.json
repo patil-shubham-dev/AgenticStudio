@@ -41,7 +41,7 @@
         "provider": "opencode"
       },
       "headers": {
-        "x-opencode-org-id": "org_01M72ENYHBQD7AB7A8D7CSFRK7"
+        "x-opencode-org-id": "org_[redacted]"
       },
       "capabilities": {
         "tools": true,
@@ -167,7 +167,7 @@
       "retryAfterMs": 61563000
     }
   },
-  "usageLimits": "{\"workspace\":{\"id\":\"org_01M72ENYHBQD7AB7A8D7CSFRK7\",\"name\":\"Personal\",\"usageURL\":\"https://opencode.ai/console/org_01M72ENYHBQD7AB7A8D7CSFRK7/activity/overview\"},\"budgets\":[]}",
+  "usageLimits": "{\"workspace\":{\"id\":\"org_[redacted]\",\"name\":\"Personal\",\"usageURL\":\"https://opencode.ai/console/org_[redacted]/activity/overview\"},\"budgets\":[]}",
   "cleanup": {
     "openclaude-poc-A": "deleted",
     "openclaude-poc-B": "deleted"

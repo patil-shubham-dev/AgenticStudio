@@ -1,0 +1,16 @@
+{
+  "date": "2026-11-13",
+  "scope": "npm test in new-2.42304.0/harness (node --test), BEFORE any OpenCode v2 adapter work",
+  "totals": { "tests": 557, "pass": 465, "fail": 87, "cancelled": 0 },
+  "classification": "All 87 failures pre-exist the adapter work and are dominated by Windows platform mismatches (the upstream project targets macOS): POSIX path separators in assertions, CRLF vs \\n regexes, /bin/sh spawn, symlink EPERM, spawn EFTYPE, ESM file:// URL scheme from Windows paths, one missing 'undici' package resolution.",
+  "opencodeBridgeFailures": [
+    { "file": "opencode-bridge.test.mjs", "cases": ["decide: each mode answers bash, edits, outside paths, secrets and MCP faithfully (permissions decision)", "history → Codex turns: items per part type (path separator)", "credentials: a free tier or a keyless built-in provider is not an account (path separator)", "config overlay: custom providers by env reference, MCP both ways (undefined vs null)", "the shell wrapper runs the user's own shell ($SHELL POSIX)"] },
+    { "file": "opencode-bridge-mimo-permissions.test.mjs", "cases": ["background actor permission decisions (ask vs allow) x2", "edit guard in read-only mode"] },
+    { "file": "opencode-bridge-paging.test.mjs", "cases": ["imageView path separator"] },
+    { "file": "opencode-bridge-plugins.test.mjs", "cases": ["plugin path display (~ vs Windows home)"] },
+    { "file": "opencode-bridge-sync.test.mjs", "cases": ["agentDirs path separators"] },
+    { "file": "opencode-bridge-watchdog.test.mjs", "cases": ["ESM URL scheme from Windows path"] }
+  ],
+  "regressionPolicy": "A harness failure is treated as pre-existing when it fails identically at baseline; it is a migration regression only if it appears or changes on the migration surface (catalog loading, server lifecycle, SSE events, turn projection, v2 routes). New tests must be platform-tolerant (no POSIX-path or LF-only regex assertions).",
+  "evidence": "full npm test output saved by the session harness; summary lines: tests 557 / pass 465 / fail 87 / cancelled 0"
+}
