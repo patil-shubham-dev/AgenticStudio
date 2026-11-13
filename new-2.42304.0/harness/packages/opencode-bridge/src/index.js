@@ -26,6 +26,7 @@ import { BridgeConfig, readJson, toCodexMcp, toOpencodeMcp, writeAtomic } from '
 import { appToolsServer, appToolsPrefix, SESSION_ARG } from './app-tools.js'
 import { ThreadStore } from './store.js'
 import { ModelCatalog, providersFromV2, splitModel, variantOf, workingWindow } from './models.js'
+import { V2Stream, httpRateLimit, messagesFromV2, rulesToV2, sessionFromV2, unwrap } from './v2.js'
 import { authFile, credentialOf, providerRank, storedCredentials } from './credentials.js'
 import { freeTierActive } from './flavor.js'
 import { MIMO_TOP_RUN, Projector, actorErrorLine, actorThreadId, errorInfoOf, execSubParts, isDefaultTitle, isExecScript, mcpServerOf, messageSliceQuery, parseActorThreadId, planOf, taskPlanOf, tokenBreakdown, addBreakdown, emptyBreakdown, toolItem, turnDiff } from './projection.js'
@@ -279,6 +280,9 @@ export class Bridge {
     this.store = new ThreadStore(stateDir)
     this.settingsFile = path.join(stateDir, 'settings.json')
     this.catalog = new ModelCatalog(() => this.fetchProviders(), { rank: (provider) => providerRank(provider, this.credentialContext()) })
+    // The 2.x stream translator (v2.js): the event mapping's per-session state, the model/agent a session
+    // last ran, and the executions in flight. Cleared when the server goes away (serverExited).
+    this.v2 = new V2Stream()
     this.mcpTools = new McpToolCache({ log })
     this.usageCache = new UsageCache()
     /** @type {Map<string, LiveThread>} root threads loaded here */
@@ -456,10 +460,69 @@ export class Bridge {
     return this.api('GET', '/config/providers', { directory: this.homeDir() })
   }
 
+  /** The server's API generation ('v1' | 'v2'), null before its first start. */
+  serverGeneration() { return this.server?.apiGeneration ?? null }
+
+  /**
+   * 2.x's rename ({sessionID, title}) replayed as the 1.x session.updated the
+   * thread acts on (info swap, thread/name/updated on a real title change).
+   */
+  v2Renamed(props) {
+    const thread = props?.sessionID ? (this.threads.get(props.sessionID) ?? this.children.get(props.sessionID)) : null
+    if (thread && typeof props.title === 'string') thread.onEvent('session.updated', { info: { ...thread.info, title: props.title } })
+  }
+
+  /**
+   * 2.x keeps a session's model and agent per session — its prompt body carries
+   * neither. Before a turn, POST what this turn should run, only what changed
+   * against what the session last said (its model.selected/agent.selected
+   * events and this bridge's own POSTs). Throws: a turn that would run on the
+   * wrong model or agent must not start.
+   */
+  async v2SyncSession(sessionID, selection) {
+    const previous = this.v2.selection(sessionID)
+    const model = isRecord(selection?.model) && selection.model.providerID && selection.model.id ? selection.model : null
+    const agent = typeof selection?.agent === 'string' && selection.agent ? selection.agent : undefined
+    if (model && !(previous?.model && previous.model.providerID === model.providerID && previous.model.id === model.id && previous.model.variant === model.variant)) {
+      await this.api('POST', `/api/session/${encodeURIComponent(sessionID)}/model`, { body: { model: { providerID: model.providerID, id: model.id, ...(model.variant ? { variant: model.variant } : {}) } } })
+      this.v2.noteSelection(sessionID, { ...this.v2.selection(sessionID), model })
+    }
+    if (agent !== undefined && previous?.agent !== agent) {
+      await this.api('POST', `/api/session/${encodeURIComponent(sessionID)}/agent`, { body: { agent } })
+      this.v2.noteSelection(sessionID, { ...this.v2.selection(sessionID), agent })
+    }
+  }
+
+  /** One permission answer, either generation's route (2.x speaks the same once/always/reject). */
+  permissionReply(sessionID, id, value, message, directory) {
+    if (this.serverGeneration() === 'v2') {
+      return this.api('POST', `/api/session/${encodeURIComponent(sessionID)}/permission/${encodeURIComponent(id)}/reply`, { body: { decision: value, ...(message ? { message } : {}) } })
+        .catch((error) => this.log(`permission reply ${id}: ${error?.message}`))
+    }
+    return this.api('POST', `/permission/${encodeURIComponent(id)}/reply`, { directory, body: { reply: value, ...(message ? { message } : {}) } })
+      .catch((error) => this.log(`permission reply ${id}: ${error?.message}`))
+  }
+
+  /**
+   * The agents a folder has, either generation's route (2.x: /api/agent, the
+   * list wrapped in {location, data}; 1.x: /agent?directory=).
+   */
+  async agents(directory) {
+    if (this.serverGeneration() === 'v2') {
+      const payload = unwrap(await this.api('GET', '/api/agent', { timeout: 10000 }))
+      return Array.isArray(payload) ? payload : []
+    }
+    const list = await this.api('GET', '/agent', { directory, timeout: 10000 })
+    return Array.isArray(list) ? list : []
+  }
+
   serverExited(info) {
     this.log(`${this.flavor.name} exited (${info.signal ?? info.code})`)
     // Its workflow runs ended with it (MiMo's list keeps them running: projected as interrupted, resumable).
     this.liveWorkflows.clear()
+    // The 2.x stream state (executions in flight, per-session selections) ended with it too; a restarted
+    // server of the other generation is picked up on the next start.
+    this.v2.reset()
     for (const thread of [...this.threads.values(), ...this.children.values()]) thread.workflowHeld?.clear()
     for (const thread of [...this.threads.values(), ...this.children.values()]) {
       if (!thread.activeTurn && !thread.busy) continue
@@ -490,6 +553,16 @@ export class Bridge {
       for (const adopt of this.sideAsks.get(props.info.parentID)) { adopt(props.info); break }
       return
     }
+    if (this.serverGeneration() === 'v2') {
+      // 2.x arrives in its own vocabulary: each event is translated into the
+      // 1.x one (v2.js) and dispatched like a 1.x event — an unrelated
+      // session's events never reach this thread. The rename is replayed as
+      // session.updated; the sub-agent children and fork broadcasts are stage
+      // D (a child would reload from routes 2.x does not serve the 1.x way).
+      if (type === 'session.renamed') return this.v2Renamed(props)
+      for (const mapped of this.v2.events(type, props)) this.dispatch(mapped.type, mapped.properties)
+      return
+    }
     if (type === 'session.created' && props.info?.parentID) return void this.childCreated(props.info)
     if (type === 'mcp.tools.changed') { this.mcpTools.invalidate(props.server); return }
     if (type.startsWith('workflow.') && typeof props.runID === 'string') {
@@ -498,6 +571,12 @@ export class Bridge {
     }
     if (type === 'bash.interactive.asked') return void this.onInteractiveBash(props, event?.directory).catch((error) => this.log(`interactive bash ${props.id}: ${error?.message || error}`))
     if (type === 'session.updated' && props.info?.id && !props.info.parentID) this.archivedElsewhere(props.info)
+    this.dispatch(type, props)
+  }
+
+  /** One 1.x-shaped event to its thread (loading it for an approval), or the global handlers. */
+  dispatch(type, props) {
+    const sessionID = props.sessionID ?? props.info?.sessionID ?? props.part?.sessionID ?? (type.startsWith('session.') ? props.info?.id : undefined)
     if (!sessionID) return this.onGlobalEvent(type, props)
     const thread = this.threads.get(sessionID) ?? this.children.get(sessionID)
     if (!thread) {
@@ -604,7 +683,11 @@ export class Bridge {
   }
 
   async sessionInfo(id, directory) {
-    try { return await this.api('GET', `/session/${encodeURIComponent(id)}`, { directory: directory ?? this.store.get(id).cwd }) } catch (error) {
+    const where = directory ?? this.store.get(id)?.cwd
+    try {
+      if (this.serverGeneration() === 'v2') return sessionFromV2(await this.api('GET', `/api/session/${encodeURIComponent(id)}`), where)
+      return await this.api('GET', `/session/${encodeURIComponent(id)}`, { directory: where })
+    } catch (error) {
       if (error?.status === 404 || error?.status === 400) return null
       throw error
     }
@@ -668,7 +751,13 @@ export class Bridge {
     const workflowAgent = this.clientName === WORKFLOW_CLIENT
     const body = workflowAgent ? { title: WORKFLOW_TITLE } : {}
     const [info] = await Promise.all([
-      this.api('POST', '/session', { directory: cwd, body }),
+      this.serverGeneration() === 'v2'
+        ? this.api('POST', '/api/session', { body }).then((created) => {
+            const session = sessionFromV2(created, cwd)
+            if (!session) throw new RpcError(-32000, `${this.flavor.name} did not return the new session.`)
+            return session
+          })
+        : this.api('POST', '/session', { directory: cwd, body }),
       // The folder's MCP servers before the first call (their tools are mcpToolCall rows), once per folder.
       this.mcpNamesByDir?.has(cwd) ? null : this.refreshMcpNames(cwd),
     ])
@@ -937,8 +1026,13 @@ export class Bridge {
     if (cached && Date.now() - cached.at < 60000) return cached.value
     let value = []
     try {
-      const agents = await this.api('GET', '/agent', { directory, timeout: 10000 })
-      value = allowedExternalDirs((Array.isArray(agents) ? agents : []).find((agent) => agent?.name === agentName)?.permission)
+      const agents = await this.agents(directory)
+      const found = (Array.isArray(agents) ? agents : []).find((agent) => agent?.name === agentName)
+      // 2.x names the ruleset `permissions` and speaks {action, resource, effect}: the same rules in the 1.x words.
+      const ruleset = found?.permission ?? (Array.isArray(found?.permissions)
+        ? found.permissions.map((rule) => (isRecord(rule) && typeof rule.action === 'string' ? { permission: rule.action, pattern: rule.resource, action: rule.effect } : null)).filter(Boolean)
+        : null)
+      value = allowedExternalDirs(ruleset)
     } catch (error) { this.log(`agent rules: ${error?.message ?? error}`) }
     // The references' folders too: OpenCode allows them for its agents (agent.ts), but its agent list can predate the
     // references' first load.
@@ -953,7 +1047,7 @@ export class Bridge {
     const key = directory ?? ''
     const cached = this.agentListCache?.get(key)
     if (cached && Date.now() - cached.at < 60000) return cached.value
-    const agents = await this.api('GET', '/agent', { directory, timeout: 10000 })
+    const agents = await this.agents(directory)
     const value = Array.isArray(agents) ? agents.filter((agent) => agent && typeof agent.name === 'string') : []
     this.agentListCache ??= new Map()
     this.agentListCache.set(key, { value, at: Date.now() })
@@ -1335,9 +1429,12 @@ export class Bridge {
         this.store.update(id, { name: name || undefined })
         if (name && !parseActorThreadId(id)) {
           try {
-            // MiMo guards renames with the title revision it last reported.
-            const info = this.flavor.id === 'mimo' ? await this.sessionInfo(id) : null
-            await this.api('PATCH', `/session/${encodeURIComponent(id)}`, { directory: this.store.get(id).cwd, body: { title: name, ...(Number.isInteger(info?.titleRevision) ? { expectedRevision: info.titleRevision } : {}) } })
+            if (this.serverGeneration() === 'v2') await this.api('PATCH', `/api/session/${encodeURIComponent(id)}`, { body: { title: name } })
+            else {
+              // MiMo guards renames with the title revision it last reported.
+              const info = this.flavor.id === 'mimo' ? await this.sessionInfo(id) : null
+              await this.api('PATCH', `/session/${encodeURIComponent(id)}`, { directory: this.store.get(id).cwd, body: { title: name, ...(Number.isInteger(info?.titleRevision) ? { expectedRevision: info.titleRevision } : {}) } })
+            }
           } catch (error) { this.log(`rename ${id}: ${error?.message}`) }
         }
         this.notify('thread/name/updated', { threadId: id, ...(name ? { threadName: name } : {}) })
@@ -1348,7 +1445,10 @@ export class Bridge {
         this.store.update(id, { archived: true, unarchivedAt: undefined })
         // Archived in OpenCode too (its own apps hide the session); the local flag stays the fallback.
         if (!parseActorThreadId(id)) {
-          try { await this.api('PATCH', `/session/${encodeURIComponent(id)}`, { directory: this.store.get(id).cwd, body: { time: { archived: Date.now() } } }) } catch (error) { this.log(`archive ${id}: ${error?.message}`) }
+          try {
+            if (this.serverGeneration() === 'v2') await this.api('PATCH', `/api/session/${encodeURIComponent(id)}`, { body: { archived: true } })
+            else await this.api('PATCH', `/session/${encodeURIComponent(id)}`, { directory: this.store.get(id).cwd, body: { time: { archived: Date.now() } } })
+          } catch (error) { this.log(`archive ${id}: ${error?.message}`) }
         }
         const live = this.threads.get(id)
         if (live && !live.mustStayLoaded()) this.unload(id)
@@ -1375,7 +1475,10 @@ export class Bridge {
           for (const [childId, child] of this.children) if (child.root === live) { this.children.delete(childId); child.close('Session deleted.') }
         }
         const directory = this.store.get(id).cwd
-        try { await this.api('DELETE', `/session/${encodeURIComponent(id)}`, { directory }) } catch (error) { if (error?.status !== 404) this.log(`delete ${id}: ${error?.message}`) }
+        try {
+          if (this.serverGeneration() === 'v2') await this.api('DELETE', `/api/session/${encodeURIComponent(id)}`)
+          else await this.api('DELETE', `/session/${encodeURIComponent(id)}`, { directory })
+        } catch (error) { if (error?.status !== 404) this.log(`delete ${id}: ${error?.message}`) }
         this.store.update(id, { deleted: true, inputs: undefined, steers: undefined, queue: undefined })
         this.notify('thread/deleted', { threadId: id })
         return {}
@@ -2520,7 +2623,7 @@ export class Bridge {
     const controller = new AbortController()
     let cancelled = false
     const turnDown = (type, props) => {
-      if (type === 'permission.asked' && props?.id) void this.api('POST', `/permission/${encodeURIComponent(props.id)}/reply`, { directory, body: { reply: 'reject', message: 'A side question only reads.' } }).catch(() => {})
+      if (type === 'permission.asked' && props?.id) void this.permissionReply(props.sessionID, props.id, 'reject', 'A side question only reads.', directory)
       if (type === 'question.asked' && props?.id) void this.api('POST', `/question/${encodeURIComponent(props.id)}/reject`, { directory, body: {} }).catch(() => {})
     }
     const adopt = (info) => {
@@ -2782,6 +2885,24 @@ export class LiveThread {
    * messages are rewritten without it (repairStructured) and the listing retried.
    */
   async messages() {
+    if (this.bridge.serverGeneration() === 'v2') {
+      // 2.x pages its listing (order asc, a cursor per page): walk it whole, then flatten into what the
+      // projector loads (v2.js messagesFromV2).
+      const rows = []
+      let cursor
+      for (let page = 0; page < 1000; page++) {
+        const body = await this.bridge.api('GET', `/api/session/${encodeURIComponent(this.sessionID)}/message`, { query: { order: 'asc', ...(cursor ? { cursor } : {}) } })
+        const listing = unwrap(body)
+        const data = Array.isArray(listing) ? listing : Array.isArray(listing?.data) ? listing.data : []
+        rows.push(...data)
+        // The cursor sits beside the rows — on the response itself, or one {location, data} envelope deeper.
+        const marks = (isRecord(listing) && isRecord(listing.cursor) && listing.cursor) || (isRecord(body) && isRecord(body.cursor) && body.cursor) || null
+        const next = typeof marks?.next === 'string' ? marks.next : undefined
+        if (!next) break
+        cursor = next
+      }
+      return messagesFromV2(rows, this.sessionID)
+    }
     const route = `/session/${encodeURIComponent(this.sessionID)}/message`
     // MiMo keeps its actors (background sub-agents, its workflow engine's agents) in the parent session as their own
     // message slices, and lists only the main agent's unless asked (GET /session/:id/message agent_id): an actor's
@@ -2841,7 +2962,12 @@ export class LiveThread {
     const workflows = this.bridge.flavor.id === 'mimo' ? this.projector.workflowStarters() : new Map()
     if (workflows.size) await this.refreshWorkflowRuns()
     let status = null
-    if (!this.actor) { try { status = (await this.bridge.api('GET', '/session/status', { directory: this.cwd }))?.[this.id] } catch {} }
+    if (!this.actor) {
+      // 2.x has no /session/status route: an execution seen live (and not ended) says busy — a bridge that
+      // (re)started mid-turn misses it and reads the turn as idle until its next event (stage C limitation).
+      if (this.bridge.serverGeneration() === 'v2') status = this.bridge.v2.live(this.sessionID) ? { type: 'busy' } : null
+      else { try { status = (await this.bridge.api('GET', '/session/status', { directory: this.cwd }))?.[this.id] } catch {} }
+    }
     const busy = this.actor ? this.busy : status?.type === 'busy' || status?.type === 'retry'
     if (!busy && (this.busy || this.activeTurn)) this.finishTurn()
     this.busy = busy
@@ -3049,7 +3175,13 @@ export class LiveThread {
     const rules = this.rules(this.inheritedRules ?? [], await this.bridge.userRules(this.cwd).catch(() => []))
     const key = JSON.stringify(rules)
     if (key === this.appliedRules) return
-    await this.bridge.api('PATCH', `/session/${encodeURIComponent(this.sessionID)}`, { directory: this.cwd, body: { permission: rules } })
+    if (this.bridge.serverGeneration() === 'v2') {
+      // 2.x takes {action, resource, effect} rulesets; deny becomes ask there (the free tier refuses deny
+      // rules) — the bridge's decide() answers every ask itself, so the intent holds (v2.js rulesToV2).
+      await this.bridge.api('PATCH', `/api/session/${encodeURIComponent(this.sessionID)}`, { body: { permissions: rulesToV2(rules) } })
+    } else {
+      await this.bridge.api('PATCH', `/session/${encodeURIComponent(this.sessionID)}`, { directory: this.cwd, body: { permission: rules } })
+    }
     this.appliedRules = key
   }
 
@@ -3154,13 +3286,22 @@ export class LiveThread {
   }
 
   promptBody(parts, { format } = {}) {
+    if (this.bridge.serverGeneration() === 'v2') {
+      // A 2.x prompt is {text} — the model/agent ride on the session, synced per turn. Its attachment wire
+      // shape is unmeasured (stage D): refused up front instead of silently dropped.
+      if (parts.some((part) => part.type !== 'text')) throw invalidParams(`Attachments aren't supported on ${this.bridge.flavor.name} 2.x turns yet — send the text alone.`)
+      return { text: parts.filter((part) => part.type === 'text').map((part) => part.text ?? '').join('\n') }
+    }
     const model = splitModel(this.turnModel() ?? '')
     const variant = this.variant()
     return { parts, ...(model ? { model: { providerID: model.providerID, modelID: model.modelID } } : {}), agent: this.agentName(), ...(variant ? { variant } : {}), ...(format ? { format } : {}) }
   }
 
-  /** A steer always uses prompt_async (it joins the running loop); a new turn the flavor's route. */
-  promptRoute(kind = 'turn') { return `/session/${encodeURIComponent(this.sessionID)}/${kind !== 'steer' && this.flavor.promptRoute === 'message' ? 'message' : 'prompt_async'}` }
+  /** A steer always uses prompt_async (it joins the running loop); a new turn the flavor's route. 2.x has one prompt route. */
+  promptRoute(kind = 'turn') {
+    if (this.bridge.serverGeneration() === 'v2') return `/api/session/${encodeURIComponent(this.sessionID)}/prompt`
+    return `/session/${encodeURIComponent(this.sessionID)}/${kind !== 'steer' && this.flavor.promptRoute === 'message' ? 'message' : 'prompt_async'}`
+  }
 
   /** Post one prompt and wait for the user message it created (its id is the turn id). */
   async post(kind, input, route, body, extra = {}) {
@@ -3169,7 +3310,11 @@ export class LiveThread {
     this.expect.push(expectation)
     // A synchronous route (command, MiMo's /message) stays open until the loop ends.
     const long = kind === 'command' || kind === 'review' || route.endsWith('/message')
-    const posting = this.bridge.api('POST', route, { directory: this.cwd, body, timeout: long ? 12 * 3600000 : 60000 })
+    const options = this.bridge.serverGeneration() === 'v2'
+      // 2.x scopes by the session id alone (its reads carry no ?directory).
+      ? { body, timeout: long ? 12 * 3600000 : 60000 }
+      : { directory: this.cwd, body, timeout: long ? 12 * 3600000 : 60000 }
+    const posting = this.bridge.api('POST', route, options)
     posting.catch((error) => this.failExpectation(kind, error, expectation))
     // Taken off the queue too: left at its head, it would claim the next turn's user message.
     const timer = setTimeout(() => {
@@ -3178,6 +3323,16 @@ export class LiveThread {
       expectation.reject?.(new RpcError(-32000, `${this.flavor.name} did not accept the message.`))
     }, USER_MESSAGE_TIMEOUT_MS)
     try {
+      if (this.bridge.serverGeneration() === 'v2') {
+        // The 2.x POST answers with the turn's user item itself (measured: 20–35 ms; 1.x relied on the event
+        // stream alone). It takes the same mapper path a stream event would — the enqueued event's later copy
+        // is a no-op (onMessage's known check) — so the turn id never waits on the stream. A failed POST stays
+        // on the 1.x path: failExpectation rejects the wait (a 429 says its wait).
+        const item = unwrap(await posting.catch(() => null))
+        if (isRecord(item) && item.type === 'user') {
+          for (const mapped of this.bridge.v2.events('session.inbox.enqueued', { sessionID: this.sessionID, inboxID: item.id, item })) this.onEvent(mapped.type, mapped.properties)
+        }
+      }
       const info = await created
       if (input) this.store.rememberInput(this.id, info.id, input)
       this.projector.meta = this.store.get(this.id)
@@ -3189,7 +3344,12 @@ export class LiveThread {
     const index = expectation ? this.expect.indexOf(expectation) : this.expect.findIndex((entry) => entry.kind === kind)
     if (index >= 0) {
       const [entry] = this.expect.splice(index, 1)
-      entry.reject?.(error instanceof RpcError ? error : new RpcError(-32000, error?.message || String(error)))
+      // A 2.x 429 on the turn's own POST (the request never became a turn) says when the free tier renews:
+      // the app's usage limit, never a verdict on the model (v2.js httpRateLimit).
+      const limited = this.bridge.serverGeneration() === 'v2' ? httpRateLimit(error) : null
+      entry.reject?.(error instanceof RpcError ? error : limited
+        ? new RpcError(-32000, limited.message, { codexErrorInfo: limited.codexErrorInfo })
+        : new RpcError(-32000, error?.message || String(error)))
       return
     }
     // The request failed after its turn started (a command or summarize): the turn shows it.
@@ -3222,6 +3382,22 @@ export class LiveThread {
     this.primaryAgent = await this.bridge.primaryAgent(this.cwd, this.agentChoice).catch(() => 'build')
     await this.resolveAgentModel().catch((error) => this.bridge.log(`agent model ${this.id}: ${error?.message}`))
     const format = isRecord(params.outputSchema) ? { type: 'json_schema', schema: params.outputSchema } : undefined
+    if (format && this.bridge.serverGeneration() === 'v2') {
+      // 2.x's prompt body has no output format (stage D): refused before the turn starts.
+      throw invalidParams(`Structured output isn't supported on ${this.bridge.flavor.name} 2.x yet.`)
+    }
+    if (this.bridge.serverGeneration() === 'v2') {
+      // Attachments are refused before anything is sent, so a refused turn leaves no session state behind.
+      if (parts.some((part) => part.type !== 'text')) throw invalidParams(`Attachments aren't supported on ${this.bridge.flavor.name} 2.x turns yet — send the text alone.`)
+      // The 2.x session runs what its model/agent say (the prompt body carries neither): synced here, so the
+      // composer's pick and the resolved agent hold for this turn.
+      const selected = splitModel(this.turnModel() ?? '')
+      const variant = this.variant()
+      await this.bridge.v2SyncSession(this.sessionID, {
+        model: selected ? { providerID: selected.providerID, id: selected.modelID, ...(variant ? { variant } : {}) } : null,
+        agent: this.agentName(),
+      })
+    }
     const firstText = parts.find((part) => part.type === 'text' && !part.synthetic)?.text ?? ''
     if (!this.store.get(this.id).preview && firstText) this.store.update(this.id, { preview: firstText.slice(0, 200) })
     this.held = true
@@ -3229,9 +3405,16 @@ export class LiveThread {
     try {
       if (command) {
         const args = firstText.replace(new RegExp(`^\\s*/${command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b\\s*`), '')
-        const model = this.turnModel() ?? ''
-        const variant = this.variant()
-        info = await this.post('command', params.input, `/session/${encodeURIComponent(this.sessionID)}/command`, { command, arguments: args, agent: this.agentName(), ...(model ? { model } : {}), ...(variant ? { variant } : {}), parts: parts.filter((part) => part.type === 'file') })
+        if (this.bridge.serverGeneration() === 'v2') {
+          // 2.x commands: {name, text} — no model/agent/parts on the body (the session's hold). Attachments
+          // in a command are refused like a prompt's.
+          if (parts.some((part) => part.type !== 'text')) throw invalidParams(`Attachments aren't supported on ${this.bridge.flavor.name} 2.x commands yet.`)
+          info = await this.post('command', params.input, `/api/session/${encodeURIComponent(this.sessionID)}/command`, { name: command, text: args })
+        } else {
+          const model = this.turnModel() ?? ''
+          const variant = this.variant()
+          info = await this.post('command', params.input, `/session/${encodeURIComponent(this.sessionID)}/command`, { command, arguments: args, agent: this.agentName(), ...(model ? { model } : {}), ...(variant ? { variant } : {}), parts: parts.filter((part) => part.type === 'file') })
+        }
       } else info = await this.post('turn', params.input, this.promptRoute(), this.promptBody(parts, { format }))
       if (format && this.bridge.flavor.repairStructured !== false) this.store.addTo(this.sessionID, 'structured', info.id)
     } catch (error) {
@@ -3294,6 +3477,9 @@ export class LiveThread {
 
   async review(params) {
     if (this.busy || this.activeTurn) throw new RpcError(-32600, 'Wait for the current turn to finish before starting a review.')
+    // 2.x: the review turn runs as a '/review' command whose existence, and the plan-agent switch around it,
+    // are unverified on that generation — refused cleanly rather than half-wired (stage D).
+    if (this.bridge.serverGeneration() === 'v2') throw new RpcError(-32600, `Reviews aren't supported on ${this.flavor.name} 2.x yet.`)
     await this.applyParams(params)
     const target = params.target ?? { type: 'uncommittedChanges' }
     const args = reviewArguments(target)
@@ -3327,7 +3513,8 @@ export class LiveThread {
   async interrupt() {
     for (const entry of [...this.pending.values()]) entry.abort('Turn interrupted.')
     this.interrupted = true
-    await this.bridge.api('POST', `/session/${encodeURIComponent(this.sessionID)}/abort`, { directory: this.cwd }).catch((error) => this.bridge.log(`abort ${this.id}: ${error?.message}`))
+    if (this.bridge.serverGeneration() === 'v2') await this.bridge.api('POST', `/api/session/${encodeURIComponent(this.sessionID)}/interrupt`).catch((error) => this.bridge.log(`interrupt ${this.id}: ${error?.message}`))
+    else await this.bridge.api('POST', `/session/${encodeURIComponent(this.sessionID)}/abort`, { directory: this.cwd }).catch((error) => this.bridge.log(`abort ${this.id}: ${error?.message}`))
     // A turn whose session is already idle (aborted before it started) closes here.
     const turnId = this.activeTurn?.id
     setTimeout(() => { if (turnId && this.activeTurn?.id === turnId && !this.busy) this.finishTurn() }, 1500)
@@ -3996,8 +4183,7 @@ export class LiveThread {
     // A connector tool its server marks read-only needs no card (as for Codex).
     const readOnlyTool = await this.bridge.readOnlyMcpTool(this.cwd, request.permission).catch(() => false)
     const decision = decide(root.permission, request, { tool, readTools: this.bridge.readTools(), cwd: root.cwd, grants: root.sessionGrants, planDirs: this.bridge.planDirs(root.cwd), agentDirs, readOnlyTool, noUser: root.noUser() })
-    const reply = (value, message) => this.bridge.api('POST', `/permission/${encodeURIComponent(request.id)}/reply`, { directory: this.cwd, body: { reply: value, ...(message ? { message } : {}) } })
-      .catch((error) => this.bridge.log(`permission reply ${request.id}: ${error?.message}`))
+    const reply = (value, message) => this.bridge.permissionReply(this.sessionID, request.id, value, message, this.cwd)
     // OpenClaude Desktop's own tools need no card here: the app asks the user itself where it matters (as for Codex).
     if (this.bridge.appTools && typeof request.permission === 'string' && request.permission.startsWith(appToolsPrefix(this.bridge.appTools))) return reply('once')
     if (decision.action === 'allow') return reply('once')
