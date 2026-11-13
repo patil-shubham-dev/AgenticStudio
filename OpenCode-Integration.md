@@ -402,3 +402,54 @@ user's configured OpenCode credential for a tiny request).
 | `npm view @opencode/client version` | 2.2.7 (current V2 client; V1 `@opencode-ai/sdk@1.19.5` rejected) |
 | Files created | temp only: `probe.mjs`, `probe2.mjs`, saved JSON responses in `%TEMP%\opencode\` (nothing written into `~/.config/opencode` or the repo) |
 | Secrets | none read, none printed (service password file intentionally untouched) |
+
+## 14. Final live-inference validation (2026-11-13)
+
+Scripts + evidence in `poc/opencode/`: `check-quota.mjs`, `inspect-route.mjs`, `debug-route.mjs`, `probe-variant.mjs`, `probe-session-path.mjs`, `probe-private-glm.mjs`, `sse-shape.mjs`, `sample-attribution.mjs`, `sanitize-evidence.mjs`, `run-detached.mjs` (breakaway launcher: survives harness restarts), and hardening of `poc.mjs` (v4). Evidence JSONs: `route-inspect.json`, `quota-check.json`, `variant-check.json`, `variant-session-check.json`, `private-glm-check.json`, `sse-shape.json`, `poc-results.json` (delta text redacted from samples of non-PoC sessions).
+
+### 14.1 Why the interactive session generates while API probes got 429
+
+The active session records route `{providerID: "opencode", id: "glm-5.3-flash-free", variant: "max"}` on the **session path** (`session.create` → `session.prompt`), served by the user's authenticated service. Findings, in causal order:
+
+1. **The free-quota gate is account-wide and per-request-class, not per-model.** `generate.text` (stateless one-shot) 429'd for all 11 free models and both tested variants (`low`/`max`) with one shared `retryAfterMs` countdown (16.07M → 63.54M → 61.56M ms across the day; consistent with a daily window that gets re-exhausted — partly by this working conversation itself).
+2. **The session path had a separate, depleting allowance**: at 06:37 UTC a minimal isolated session probe (glm, variant `max`, one tiny prompt, deny-all permissions, session removed after) recorded a real assistant message — `tokens {input: 17375, output: 3, reasoning: 11}, cost: 0` — while the one-shot endpoint was already 429 at the same moment. By ~07:30 UTC the session path was also returning `provider.free-limit` 429 for the PoC's prompts (the account's day quota fully re-exhausted; the interactive conversation's own traffic contributes).
+3. **Variant placement is inline in the model ref**: `{providerID, id, variant}` is schema-accepted by both `session.create` and `generate.text`; it is the same shape the service itself records on sessions and echoes in `session.created` events. Catalog variants for glm: `low, high, max`.
+
+### 14.2 Private-service credential gap (integration-critical)
+
+A client-spawned private service (`Service.ensure` with isolated `XDG_STATE_HOME`) **cannot use the account's free-model quota**: three independent runs (deepseek/max, glm/max — same session path, same model as the working interactive route) all failed with `provider.free-limit` / `FreeUsageLimitError` (429). The machine has no `auth.json` at any standard OpenCode path, so the gateway credential context lives inside the user's running service state (likely `opencode.db` / service-local state); a bare spawned service runs effectively anonymous and lands in a different (exhausted) pool. Corollary for the harness: to use free-model inference, OpenClaude Desktop must either **adopt the user's already-authenticated service** (the PoC's shared mode) or **provision its own credential** (env key / `opencode auth login`) inside its private service's state. Also observed: the private service resolves its `location` to the user's home directory, not the spawn cwd, and skips the project-local `opencode.jsonc` (agents list = built-ins only, `chat` absent).
+
+### 14.3 Event contract (live-validated)
+
+Unfiltered SSE works on **both** service modes (an earlier "shared service is mute" conclusion was a sampling artifact — a 12 s window between turns). `client.event.subscribe()` yields **raw `V2Event` objects** (no wrapper): payload on the event itself — `data.sessionID`, `data.delta` (SDK types: `EventSubscribeOutput = V2Event`). Live samples captured 23 event types; normalization map verified:
+
+| Contract role | v2.2.6 event(s) | Verified live |
+|---|---|---|
+| stream-start | `session.created`, `session.execution.started` | ✓ |
+| text-delta | `session.text.delta` | ✓ (shape: `data.{sessionID, assistantMessageID, ordinal, delta}`) |
+| thinking-delta | `session.reasoning.delta` | ✓ |
+| usage | `session.usage.updated` (**not** `session.usage.recorded`) | ✓ (`data.{sessionID, cost, tokens}`) |
+| stream-complete | `session.text.ended`, `session.execution.succeeded` | ✓ |
+| stream-error | `session.step.failed`, `session.execution.failed` | ✓ (`data.error.{type,message,status}`) |
+| stream-cancelled | `session.execution.interrupted` | ✗ not yet observed live |
+
+`session.created.data` carries the full session record (slug, title, permissions, model ref, projectID). `session.prompt` returns immediately (~25–35 ms) with the **user** message record (delivery `steer`); assistant output arrives only via SSE + later `message.list`.
+
+**Privacy-relevant service behavior**: the shared service broadcasts **all sessions' events** (every project, including other running conversations) to any client that holds the service password — delta *text* included. The PoC's unfiltered subscriber received other concurrent sessions' deltas. Any harness built on this must filter client-side by sessionID, and this is worth knowing as a property of the user's local service.
+
+### 14.4 PoC matrix after the final runs
+
+| Capability | Status |
+|---|---|
+| Private service spawn/version/isolation/cleanup | ✓ (stop + state removal verified each run) |
+| Dynamic discovery (1 provider, 44 models, 11 free, agents) | ✓ |
+| Hint-respecting model choice + inline variant wiring | ✓ (hint verified against live catalog each run) |
+| Session lifecycle incl. deny-all `permissions` at create | ✓ (accepted; sessions deleted after) |
+| SSE event capture + contract verification | ✓ (23 types; samples in `poc-results.json`) |
+| Live streaming deltas on the PoC's own prompts | ✗ blocked by account free quota (session path closed at run time; minimal validation of the route itself succeeded earlier, §14.1) |
+| Cancellation/concurrency isolation | partial — B failed on quota before interrupt could be exercised; recorded honestly (`interrupted: false`) |
+| One-shot `generate.text` statelessness | ✗ endpoint 429 (documented finding) |
+| User safety (registration files hash-unchanged, user service healthy) | ✓ after every run |
+
+Readiness note: a freshly spawned private service answers session APIs immediately but 503s plugin-scoped catalog calls (`provider/model/agent.list`) with `Location plugins did not finish activating` until location plugins activate — `poc.mjs` retries bounded (20 s).
+

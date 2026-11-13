@@ -519,9 +519,12 @@ integration (full detail + PoC run results in that file's appendix):
 - Normalized event contract (validated against real SSE): `session.created /
   execution.started → stream-start`, `session.text.delta → text-delta`,
   `session.reasoning.delta → thinking-delta` (only for reasoning models),
-  `session.usage.recorded → usage`, `session.execution.succeeded → stream-complete`,
+  `session.usage.updated → usage` (v2.2.6 emits this, not `session.usage.recorded`),
+  `session.execution.succeeded → stream-complete`,
   `session.step.failed / execution.failed → stream-error`,
-  `session.execution.interrupted → stream-cancelled`.
+  `session.execution.interrupted → stream-cancelled`. Subscribe yields **raw
+  `V2Event` objects** (SDK `EventSubscribeOutput = V2Event`): payload on the event
+  itself — `data.sessionID`, `data.delta`, `data.error.{type,message,status}`.
 
 **Validated PoC results (2026-11-13 — full report in `OpenCode-Integration.md` §12):**
 
@@ -542,6 +545,35 @@ integration (full detail + PoC run results in that file's appendix):
   (surface state, honor retryAfterMs, no blind retry, fallback routes) is a
   first-class integration requirement. Live delta capture awaits quota reset
   (`poc/opencode/poc.mjs` is fully automated incl. cleanup).
+
+**Final live-inference validation (2026-11-13 — full report in `OpenCode-Integration.md` §14):**
+
+- **Route findings**: the working interactive route is `{providerID: "opencode",
+  id: "glm-5.3-flash-free", variant: "max"}` via the **session path** (`session.create`
+  → `session.prompt`, prompt returns the user message in ~25–35 ms, assistant output
+  arrives via SSE). Variant lives **inline in the model ref**
+  (`{providerID, id, variant}`; catalog: `low/high/max`). The stateless one-shot
+  `generate.text` endpoint 429'd all free models/variants all day (one shared
+  countdown); the session path still had allowance at 06:37 UTC — a minimal isolated
+  probe recorded a real assistant message (`tokens {input: 17375, output: 3,
+  reasoning: 11}, cost: 0`) — and was also exhausted by ~07:30 UTC (daily window,
+  re-exhausted partly by the interactive conversation itself).
+- **Private-service credential gap (integration-critical)**: a spawned private service
+  with isolated `XDG_STATE_HOME` runs **without the gateway credential context** (no
+  `auth.json` exists at any standard path; it likely lives in the user service's own
+  state/db) and gets `provider.free-limit` 429 even on the validated glm/max session
+  route (3 runs of evidence). It also resolves `location` to the user's home dir, not
+  the spawn cwd, so the project-local `opencode.jsonc` (`chat` agent) is not picked up.
+  Harness consequence: free-model inference requires either adopting the user's
+  authenticated service or provisioning its own credential inside the private
+  service's state (env key / `opencode auth login`).
+- **Event stream is broadcast, not scoped**: the shared service delivers **all**
+  sessions' events (all projects, delta text included) to any client holding the
+  service password — harness must filter client-side by sessionID.
+- **Readiness race**: freshly spawned private service 503s plugin-scoped catalog calls
+  (`provider/model/agent.list`) with `Location plugins did not finish activating`
+  until location plugins activate; session APIs respond immediately. `poc.mjs` retries
+  bounded (20 s).
 
 **Existing harness seam:** `harness/packages/opencode-bridge/` already speaks to
 `opencode serve` over loopback HTTP + basic auth + SSE with zero deps — the app-side
