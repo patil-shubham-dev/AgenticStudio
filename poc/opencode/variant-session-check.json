@@ -1,0 +1,29 @@
+{
+  "target": {
+    "providerID": "opencode",
+    "id": "glm-5.3-flash-free",
+    "variant": "max"
+  },
+  "eventTypes": [],
+  "deltas": "",
+  "promptRespParts": -1,
+  "promptAcceptMs": 31,
+  "routeProof": {
+    "providerID": null,
+    "modelID": null,
+    "variant": null,
+    "tokens": {
+      "input": 17375,
+      "output": 3,
+      "reasoning": 11,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    },
+    "cost": 0,
+    "error": null
+  },
+  "cleanedUp": true,
+  "sessionPathOpened": false
+}
