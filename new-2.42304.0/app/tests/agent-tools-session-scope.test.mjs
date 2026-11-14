@@ -3,6 +3,7 @@
 // thread's server, WebFetch follows the session's own web search, a Bypass the user left no longer reaches background
 // turns, and the preview's file:// rule follows symlinks.
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,7 +19,7 @@ const { createNativeSideChat } = require('../electron/native-side-chat.cjs');
 const { createWorkflowToolService } = require('../electron/workflow-tool-service.cjs');
 const { backgroundTurnPermission } = await import('../electron/permission-policy.mjs');
 const { insideFolderReal, navigationAllowed } = await import('../electron/preview-launch.mjs');
-const SERVER = new URL('../electron/agent-tools-server.mjs', import.meta.url).pathname;
+const SERVER = fileURLToPath(new URL('../electron/agent-tools-server.mjs', import.meta.url));
 
 function mcp(env) {
   const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });

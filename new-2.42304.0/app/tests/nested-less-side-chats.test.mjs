@@ -1,4 +1,5 @@
 import test, { before, after } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -28,7 +29,7 @@ const now = Math.floor(Date.now() / 1000);
 const thread = (id, fields = {}) => ({ id, name: 'Session ' + id, cwd: '/fixture/work', createdAt: now, updatedAt: now, ...fields });
 let server, SourceSidebar, SourceSessionsPage;
 before(async () => {
-  server = await createServer({ configFile: false, root: new URL('..', import.meta.url).pathname, plugins: [react()], server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
+  server = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), plugins: [react()], server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
   ({ SourceSidebar } = await server.ssrLoadModule('/src/source-sidebar.jsx'));
   ({ SourceSessionsPage } = await server.ssrLoadModule('/src/source-sessions-page.jsx'));
 });

@@ -3,6 +3,7 @@
 // terminal's Windows shell, taskkill), the agent tools channel (named pipe, assigned only once listening, retryable),
 // the tray's left click, "Open in Terminal" and the Chrome bridge's Windows registration.
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -120,7 +121,7 @@ test('Windows: a monitor runs in the terminal\'s Windows shell and stops as a tr
 
 // --- agent-tools-host.cjs: the channel is handed out only once it listens; a failed start can be retried.
 function mcp(env, cwd) {
-  const server = new URL('../electron/agent-tools-server.mjs', import.meta.url).pathname;
+  const server = fileURLToPath(new URL('../electron/agent-tools-server.mjs', import.meta.url));
   const child = spawn(process.execPath, [server], { cwd, env: { PATH: process.env.PATH, ...env }, stdio: ['pipe', 'pipe', 'ignore'] });
   const lines = readline.createInterface({ input: child.stdout });
   const pending = new Map();

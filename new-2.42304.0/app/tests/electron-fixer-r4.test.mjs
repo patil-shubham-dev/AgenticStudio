@@ -3,6 +3,7 @@
 // workflow tiers, window and pane-window restore, ultracode reminders after a relaunch, the provenance relay of a
 // steered or queued message, the Export file name and the zh-CN wording for "key" and "agent".
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,7 +18,7 @@ const { trackWindowState } = require('../electron/window-state.cjs');
 const popoutRestore = require('../electron/popout-restore.cjs');
 const { exportFileName } = require('../electron/export-file-name.cjs');
 const { createWorkflowToolService } = require('../electron/workflow-tool-service.cjs');
-const SERVER = new URL('../electron/agent-tools-server.mjs', import.meta.url).pathname;
+const SERVER = fileURLToPath(new URL('../electron/agent-tools-server.mjs', import.meta.url));
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-fixer-r4-'));
 const tmp = (prefix) => fs.mkdtempSync(path.join(ROOT, prefix));
 test.after(() => fs.rmSync(ROOT, { recursive: true, force: true }));

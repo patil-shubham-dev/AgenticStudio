@@ -6,6 +6,7 @@
 // Fresh HOME / CODEX_HOME / XDG_* under /private/tmp/claude-501 and a 127.0.0.1 dummy Responses endpoint: nothing signs
 // in, nothing reaches the network, ~/.codex is never read or written.
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,8 +18,8 @@ const require = createRequire(import.meta.url);
 const binary = process.env.CODEX_INTEGRATION_BINARY || path.join(os.homedir(), '.local/bin/codex');
 const skip = process.env.CODEX_INTEGRATION !== '1' ? 'set CODEX_INTEGRATION=1 to run against the real Codex binary'
   : !fs.existsSync(binary) ? `no Codex binary at ${binary}` : false;
-const TOOLS_DIR = new URL('../electron/agent-tools', import.meta.url).pathname;
-const FIXTURE = new URL('./fixtures/workflow-runner-server.cjs', import.meta.url).pathname;
+const TOOLS_DIR = fileURLToPath(new URL('../electron/agent-tools', import.meta.url));
+const FIXTURE = fileURLToPath(new URL('./fixtures/workflow-runner-server.cjs', import.meta.url));
 const SCRIPT = 'export const meta={name:"codex-integration",description:"Integration workflow"};\nreturn await agent("FAST")';
 
 // A model that calls code_desktop's Workflow once (with the inline script), then answers every later request.

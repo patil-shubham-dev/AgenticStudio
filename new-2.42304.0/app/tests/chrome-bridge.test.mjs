@@ -2,6 +2,7 @@
 // native-host.cjs routing between a fake extension (its stdin/stdout, as Chrome drives it) and bridge-client.cjs.
 // The real end-to-end run (headless Chrome for Testing + claude-ext/) is `npm run check:chrome-bridge`.
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -15,8 +16,8 @@ const require = createRequire(import.meta.url);
 const { encode, FrameReader, EXTENSION_ID, HOST_NAME } = require('../electron/browser/protocol.cjs');
 const { ChromeBridgeClient, listSockets } = require('../electron/browser/bridge-client.cjs');
 const { installNativeHost } = require('../electron/browser/install.cjs');
-const HOST = new URL('../electron/browser/native-host.cjs', import.meta.url).pathname;
-const EXT_MANIFEST = new URL('../../claude-ext/manifest.json', import.meta.url).pathname;
+const HOST = fileURLToPath(new URL('../electron/browser/native-host.cjs', import.meta.url));
+const EXT_MANIFEST = fileURLToPath(new URL('../../claude-ext/manifest.json', import.meta.url));
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(test, timeoutMs = 5000) {

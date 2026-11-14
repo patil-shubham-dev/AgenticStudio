@@ -2,6 +2,7 @@
 // from the real agent-tools directory, turned off by Settings, and calling THIS session's preview (a fake here; the
 // real service is covered by preview-service-electron.test.mjs).
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,8 +14,8 @@ import { tools as previewTools, group } from '../electron/agent-tools/preview.mj
 
 const require = createRequire(import.meta.url);
 const { createAgentToolsHost } = require('../electron/agent-tools-host.cjs');
-const SERVER = new URL('../electron/agent-tools-server.mjs', import.meta.url).pathname;
-const TOOLS_DIR = new URL('../electron/agent-tools', import.meta.url).pathname;
+const SERVER = fileURLToPath(new URL('../electron/agent-tools-server.mjs', import.meta.url));
+const TOOLS_DIR = fileURLToPath(new URL('../electron/agent-tools', import.meta.url));
 const PREVIEW_TOOLS = ['preview_start', 'preview_stop', 'preview_list', 'preview_logs', 'navigate', 'screenshot', 'read_page', 'get_page_text', 'click', 'type', 'press', 'preview_inspect', 'preview_fill', 'preview_eval', 'read_console_messages', 'read_network_requests', 'resize_window', 'scroll', 'hover', 'find', 'preview_batch'];
 
 function fakePreview(sessionId, calls) {

@@ -3,6 +3,7 @@
 // no git process runs), the generator's source pins, the warning's ICU text in both locales (Vite SSR, no browser), and
 // the host wiring in main.jsx / main.cjs (source text).
 import test, { before, after } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -96,7 +97,7 @@ test('generator: the originals and their call sites still match 2.42304.0, and t
 
 let server, notice, i18n, glue;
 before(async () => {
-  server = await createServer({ configFile: false, root: new URL('..', import.meta.url).pathname, plugins: [react()], server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom', logLevel: 'error' });
+  server = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), plugins: [react()], server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom', logLevel: 'error' });
   notice = await server.ssrLoadModule('/src/source-r4e-envbranch-notice.jsx');
   i18n = await server.ssrLoadModule('/electron/i18n/index.mjs');
   glue = await server.ssrLoadModule('/src/r4h-glue-decisions.mjs');

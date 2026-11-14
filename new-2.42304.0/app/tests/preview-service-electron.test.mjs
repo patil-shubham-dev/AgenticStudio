@@ -2,13 +2,14 @@
 // The real preview service with a .claude/launch.json dev server, driven through the preview tools over the MCP
 // stdio server and the agent tools socket (fixtures/preview-service-electron.cjs).
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const app = new URL('..', import.meta.url).pathname;
+const app = fileURLToPath(new URL('..', import.meta.url));
 const electron = path.join(app, 'node_modules/.bin/electron');
 const skip = process.env.PREVIEW_ELECTRON !== '1' ? 'set PREVIEW_ELECTRON=1 to run the Electron preview check' : !fs.existsSync(electron) ? 'electron is not installed' : false;
 

@@ -1,4 +1,5 @@
 import test, { before, after } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -12,7 +13,7 @@ import { sidebarReadStatePatch } from '../electron/sidebar-read-state.cjs';
 // cds-merge-props re-exports the view-tabs vendor-frame (SG-2), whose React boundary is a .jsx host adapter: load via Vite.
 let server, Sidebar, Badge, NavBadge, Status, Fade, mergeCdsProps;
 before(async () => {
-  server = await createServer({ configFile:false, root:new URL('..',import.meta.url).pathname, plugins:[react()],
+  server = await createServer({ configFile:false, root:fileURLToPath(new URL('..',import.meta.url)), plugins:[react()],
     server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',logLevel:'error' });
   Sidebar = await server.ssrLoadModule('/src/source-sidebar.jsx');
   Badge = await server.ssrLoadModule('/src/generated/code-current/cds-badge.mjs');

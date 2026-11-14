@@ -1,4 +1,5 @@
 import { registerCodexPack } from './codex-pack.mjs';
+import { fileURLToPath } from 'node:url';
 registerCodexPack();
 // Claude Code's own tools that OpenClaude Desktop's agent-tools server serves to a core without them (agent-tools/ask.mjs,
 // notify.mjs, files.mjs, findings.mjs, session.mjs, terminal.mjs open_terminal_tab), the per-core rule that leaves out
@@ -23,8 +24,8 @@ import { coreCapabilities, allCores } from '../electron/core-registry.mjs';
 const require = createRequire(import.meta.url);
 const { createAgentToolsHost } = require('../electron/agent-tools-host.cjs');
 const { defaultModeQuestions } = require('../electron/codex-default-questions.cjs');
-const SERVER = new URL('../electron/agent-tools-server.mjs', import.meta.url).pathname;
-const TOOLS_DIR = new URL('../electron/agent-tools', import.meta.url).pathname;
+const SERVER = fileURLToPath(new URL('../electron/agent-tools-server.mjs', import.meta.url));
+const TOOLS_DIR = fileURLToPath(new URL('../electron/agent-tools', import.meta.url));
 const tool = (module, name) => module.tools.find((entry) => entry.name === name);
 const textOf = (result) => (typeof result === 'string' ? result : result.content.map((part) => part.text).join('\n'));
 const made = [];

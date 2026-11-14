@@ -1,6 +1,7 @@
 // The agent tools channel: agent-tools-server.mjs (the stdio MCP server a core runs) talking to
 // agent-tools-host.cjs (the main process side) over its private socket, with fake tool modules.
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,7 +13,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { createAgentToolsHost, toolResult } = require('../electron/agent-tools-host.cjs');
-const SERVER = new URL('../electron/agent-tools-server.mjs', import.meta.url).pathname;
+const SERVER = fileURLToPath(new URL('../electron/agent-tools-server.mjs', import.meta.url));
 
 function mcp(env) {
   const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -125,7 +126,10 @@ test('the channel refuses a wrong token and the server degrades without it', asy
   const { host } = makeHost();
   const { socketPath } = await host.start();
   t.after(() => host.stop());
-  assert.equal((fs.statSync(path.dirname(socketPath)).mode & 0o777), 0o700);
+  // The channel's folder is private (0700) where the platform has a socket file; on Windows the channel is a named
+  // pipe of a random name, and the token is what guards it.
+  if (process.platform === 'win32') assert.match(socketPath, /^\\\\\.\\pipe\\openclaude-tools-/);
+  else assert.equal((fs.statSync(path.dirname(socketPath)).mode & 0o777), 0o700);
   const closed = await new Promise((resolve) => {
     const socket = net.createConnection(socketPath, () => socket.write(JSON.stringify({ type: 'hello', token: 'wrong', session: 'thread-a' }) + '\n'));
     let data = '';

@@ -3,6 +3,7 @@
 // notifications/cancelled relayed by agent-tools-server.mjs, and the approval sheet closing as a No (signal) — plus
 // the sheet's copy: the session and folder that ask, and a launch.json dev server's exact command line.
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,7 +17,7 @@ const { createAgentToolsHost } = require('../electron/agent-tools-host.cjs');
 const { createAgentToolApproval, approvalCopy, shellLine } = require('../electron/agent-tool-approval.cjs');
 const { t, setLocale } = await import('../electron/i18n/index.mjs');
 const terminal = await import('../electron/agent-tools/terminal.mjs');
-const SERVER = new URL('../electron/agent-tools-server.mjs', import.meta.url).pathname;
+const SERVER = fileURLToPath(new URL('../electron/agent-tools-server.mjs', import.meta.url));
 
 function mcp(env) {
   const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });

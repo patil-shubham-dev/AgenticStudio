@@ -1,4 +1,5 @@
 import test, { before, after } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -26,7 +27,7 @@ const official = file => readFileSync(path.join(latest, file), 'utf8');
 const h = React.createElement;
 let server, createIntl, Parts, RowPrimitive, SourceSidebar;
 before(async () => {
-  server = await createServer({ configFile: false, root: new URL('..', import.meta.url).pathname, plugins: [react()], server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
+  server = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), plugins: [react()], server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
   ({ kt: createIntl } = await server.ssrLoadModule('/src/generated/chat/vendor-intl-Cf4IuK3L.js'));
   Parts = await server.ssrLoadModule('/src/generated/code-current/nested-session-parts.mjs');
   RowPrimitive = await server.ssrLoadModule('/src/generated/code-current/sidebar-row-primitive.mjs');

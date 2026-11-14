@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import React from 'react';
 import fs from 'node:fs';
@@ -12,7 +13,7 @@ import {buildSidebarGroups} from '../src/sidebar-model.js';
 import {sessionPageRows,sessionIdFromPageHref,sessionPageHref} from '../src/sessions-page-model.mjs';
 let server,Host,View,LoadHold,Controls,Primitives;
 before(async()=>{
-  server=await createServer({configFile:false,root:new URL('..',import.meta.url).pathname,plugins:[react()],server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',logLevel:'error'});
+  server=await createServer({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),plugins:[react()],server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',logLevel:'error'});
   Host=await server.ssrLoadModule('/src/source-sessions-page.jsx');
   View=await server.ssrLoadModule('/src/generated/code-current/sessions-page-view.mjs');
   LoadHold=await server.ssrLoadModule('/src/generated/code-current/sessions-page-load-hold.mjs');

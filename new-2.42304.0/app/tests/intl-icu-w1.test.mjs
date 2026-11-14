@@ -1,4 +1,5 @@
 import test, { after, before } from "node:test";
+import { fileURLToPath } from 'node:url';
 import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -9,7 +10,7 @@ let server, i18n, startAdapters, artifactAdapters, homeAdapters, projectAdapters
 before(async () => {
   server = await createServer({
     configFile: false,
-    root: new URL("..", import.meta.url).pathname,
+    root: fileURLToPath(new URL("..", import.meta.url)),
     server: { middlewareMode: true, hmr: false, watch: null },
     appType: "custom",
     logLevel: "error",

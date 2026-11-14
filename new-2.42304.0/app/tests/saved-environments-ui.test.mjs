@@ -1,4 +1,5 @@
 import test, { before, after } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -7,7 +8,7 @@ import react from '@vitejs/plugin-react';
 
 let server, Dialog, Menu, useSaved, View, Adapters, Checkbox, Fields;
 before(async () => {
-  server = await createServer({ configFile: false, root: new URL('..', import.meta.url).pathname, plugins: [react()], server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
+  server = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), plugins: [react()], server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
   ({ SourceSavedEnvironmentDialog: Dialog } = await server.ssrLoadModule('/src/source-saved-environment-dialog.jsx'));
   View = await server.ssrLoadModule('/src/generated/code-current/environment-folder-view.mjs');
   Adapters = await server.ssrLoadModule('/src/source-environment-folder-adapters.jsx');

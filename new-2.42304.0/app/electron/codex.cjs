@@ -288,7 +288,9 @@ class CodexClient extends EventEmitter {
         try { await beforeSpawnHook(); } catch (error) { console.warn("Core launch preparation failed:", error?.message ?? error); }
         if (this.connection !== connection) throw coreError(this, "{core} stopped.");
       }
-      const core = this.options.binary ? { command: this.options.binary, prefix: [] } : resolveCore();
+      // A fixture binary (options.binary) says which arguments its server takes (options.serverArgs): the default is
+      // Codex's own "app-server --stdio". A fixture that is a script runs under Node (Windows cannot exec a .cjs).
+      const core = this.options.binary ? { command: this.options.binary, prefix: [], serverArgs: this.options.serverArgs } : resolveCore();
       // The core this connection runs, for error copy before initialize names it (an override names none).
       this.spawnedCore = this.options.binary || core.kind === "override" ? null : core.kind;
       const binary = core.command;

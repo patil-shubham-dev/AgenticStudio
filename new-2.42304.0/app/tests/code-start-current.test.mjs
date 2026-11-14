@@ -1,4 +1,5 @@
 import test, { after, before } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import React from 'react';
@@ -121,7 +122,7 @@ test('worktree suggestion uses actual working directory; continuation requires a
 
 let server, View, Adapters, Host;
 before(async () => {
-  server = await createServer({ configFile: false, root: new URL('..', import.meta.url).pathname, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
+  server = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
   View = await server.ssrLoadModule('/src/generated/code-start/view.mjs');
   Adapters = await server.ssrLoadModule('/src/source-code-start-adapters.jsx');
   Host = await server.ssrLoadModule('/src/source-code-start.jsx');

@@ -1,4 +1,5 @@
 import test, { before, after } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { readFileSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { normalizeSidebarPreferences } from '../src/sidebar-model.js';
 
 let server, Sidebar, Row, Details, Cds;
 before(async()=>{
-  server=await createServer({configFile:false,root:new URL('..',import.meta.url).pathname,plugins:[react()],server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',logLevel:'error'});
+  server=await createServer({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),plugins:[react()],server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',logLevel:'error'});
   Sidebar=await server.ssrLoadModule('/src/source-sidebar.jsx');
   Row=await server.ssrLoadModule('/src/generated/code-current/sidebar-row-view.mjs');
   Details=await server.ssrLoadModule('/src/generated/code-current/sidebar-details-view.mjs');

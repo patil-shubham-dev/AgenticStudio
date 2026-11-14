@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { buttonPressScale, buttonPressInset } from '../src/generated/code-current/button-press.mjs';
 import { buttonPointerPress, buttonKeyPress } from '../src/button-press.mjs';
@@ -43,7 +44,7 @@ test('pointer press measures the paint wrapper every time and Space measures onl
 test('native settings and approval buttons retain callbacks while installing press geometry', async context => {
   const { createServer } = await import('vite');
   const react = (await import('@vitejs/plugin-react')).default;
-  const server = await createServer({ configFile: false, root: new URL('../', import.meta.url).pathname, plugins: [react()],
+  const server = await createServer({ configFile: false, root: fileURLToPath(new URL('../', import.meta.url)), plugins: [react()],
     server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
   context.after(() => server.close());
   const { SourceSettingsButton } = await server.ssrLoadModule('/src/source-settings-button.jsx');

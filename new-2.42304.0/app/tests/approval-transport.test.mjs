@@ -1,4 +1,5 @@
 import test from "node:test";
+import { fileURLToPath } from 'node:url';
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -20,7 +21,7 @@ async function fixture(t, env = {}) {
   const source = await fs.readFile(new URL("./fixtures/approval-protocol-server.cjs", import.meta.url), "utf8");
   await fs.writeFile(binary, source.replace(/^#![^\n]*/, `#!${process.execPath}`), { mode: 0o755 });
   const log = path.join(directory, "responses.jsonl");
-  const client = new CodexClient({ binary, shutdownTimeout: 150, shutdownHardTimeout: 2000, env: { APPROVAL_TEST_LOG: log, ...env } });
+  const client = new CodexClient({ binary: process.execPath, serverArgs: [binary], shutdownTimeout: 150, shutdownHardTimeout: 2000, env: { APPROVAL_TEST_LOG: log, ...env } });
   const events = [];
   client.on("event", event => events.push(event));
   t.after(async () => { await client.stopAndWait(); await fs.rm(directory, { recursive: true, force: true }); });
@@ -359,7 +360,7 @@ test("a real closed response pipe invalidates its approval without retrying or r
   await fs.writeFile(path.join(directory, "approval-fixture.marker"), "isolated-approval-test\n");
   const threads = Object.fromEntries(["approval-control", "pipe-thread"].map(id => [id, { id, name: id, cwd: directory, turns: [] }]));
   await fs.writeFile(path.join(directory, "fixture-threads.json"), JSON.stringify({ next: 0, threads }));
-  const client = new CodexClient({ binary: new URL("./fixtures/approval-server.cjs", import.meta.url).pathname, env: { CODE_DESKTOP_DATA: directory }, shutdownTimeout: 80 });
+  const client = new CodexClient({ binary: process.execPath, serverArgs: [fileURLToPath(new URL("./fixtures/approval-server.cjs", import.meta.url))], env: { CODE_DESKTOP_DATA: directory }, shutdownTimeout: 80 });
   const events = [];
   client.on("event", event => events.push(event));
   t.after(async () => { await client.stopAndWait(); await fs.rm(directory, { recursive: true, force: true }); });

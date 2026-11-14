@@ -4,11 +4,12 @@
 // - main.jsx section fallback no longer has a routines branch (both modes mount the source pages), and its zh-CN
 //   entry plus the orphaned dictation copy in zh-CN/surfaces.mjs are gone.
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const read = path => readFileSync(join(root, path), 'utf8');
 const count = (text, needle) => text.split(needle).length - 1;
 

@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -16,7 +17,7 @@ let server,Host,Controls,View,Options,Menu,Sections,Mode,Sidebar,savedDocument;
 before(async()=>{
   savedDocument=Object.getOwnPropertyDescriptor(globalThis,'document');
   if(!globalThis.document)Object.defineProperty(globalThis,'document',{value:documentStub,configurable:true,writable:true});
-  server=await createServer({configFile:false,root:new URL('..',import.meta.url).pathname,plugins:[react()],server:{middlewareMode:true,hmr:false,ws:false,watch:null},appType:'custom',logLevel:'error'});
+  server=await createServer({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),plugins:[react()],server:{middlewareMode:true,hmr:false,ws:false,watch:null},appType:'custom',logLevel:'error'});
   Host=await server.ssrLoadModule('/src/source-sidebar-filter-current.jsx');
   Sidebar=await server.ssrLoadModule('/src/source-sidebar.jsx');
   Controls=await server.ssrLoadModule('/src/generated/code-current/sidebar-filter-controls.mjs');

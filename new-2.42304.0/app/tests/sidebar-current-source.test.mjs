@@ -1,4 +1,5 @@
 import test, { before, after } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -8,7 +9,7 @@ import { readFileSync } from 'node:fs';
 
 let server, Sidebar, Search, Host, Groups, View, Order, Sections;
 before(async () => {
-  server = await createServer({ configFile: false, root: new URL('..', import.meta.url).pathname, plugins: [react()],
+  server = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), plugins: [react()],
     server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
   Sidebar = await server.ssrLoadModule('/src/source-sidebar.jsx');
   Search = await server.ssrLoadModule('/src/generated/code-current/sidebar-search.mjs');

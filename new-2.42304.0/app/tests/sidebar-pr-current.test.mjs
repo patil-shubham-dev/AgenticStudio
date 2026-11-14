@@ -1,4 +1,5 @@
 import test, { before, after } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -11,7 +12,7 @@ import { parsePullRequest, PR_FIELDS } from '../electron/git-pull-request.cjs';
 
 let server, Card, Preview, Icons, Sidebar;
 before(async () => {
-  server = await createServer({ configFile:false, root:new URL('..',import.meta.url).pathname, plugins:[react()],
+  server = await createServer({ configFile:false, root:fileURLToPath(new URL('..',import.meta.url)), plugins:[react()],
     server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',logLevel:'error' });
   Card = await server.ssrLoadModule('/src/generated/code-current/sidebar-pr-card.mjs');
   Preview = await server.ssrLoadModule('/src/generated/view-tabs/shared-156-Bikz018e.js');
