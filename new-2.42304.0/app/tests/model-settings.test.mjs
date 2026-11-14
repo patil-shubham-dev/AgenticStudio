@@ -236,8 +236,25 @@ test('custom providers: definitions on disk, keys encrypted, one managed overlay
   assert.equal(env.get('CODE_DESKTOP_PROVIDER_KEY_GW2'), 'sk-secret');
   assert.deepEqual(Object.keys(rows.get('llm-pi-ai').config.providers), ['gw2']);
   await assert.rejects(settings.run({ op: 'provider-save', provider: { route: 'deepseek', baseURL: 'https://x.test', models: ['m'] } }), /built-in/);
+  // A remote endpoint still needs a key; a loopback model server does not.
+  await assert.rejects(settings.run({ op: 'provider-save', provider: { route: 'remote', baseURL: 'https://remote.test/v1', models: ['m'] } }), /Enter the API key/);
+  const localSaved = await settings.run({ op: 'provider-save', provider: { route: 'ollama', baseURL: 'http://127.0.0.1:11434/v1', models: ['qwen3:8b'] } });
+  assert.deepEqual(localSaved.providers.find(provider => provider.route === 'ollama'), { route: 'ollama', api: 'openai-completions', baseURL: 'http://127.0.0.1:11434/v1', models: ['qwen3:8b'], keyEnv: 'CODE_DESKTOP_PROVIDER_KEY_OLLAMA', hasKey: false, keyless: true });
+  assert.equal(rows.get('llm-pi-ai').config.providers.ollama.apiKeyEnv, undefined, 'keyless: no named credential');
+  assert.deepEqual(rows.get('llm-pi-ai').config.providers.ollama.headers, { authorization: 'Bearer local' });
+  assert.equal(env.has('CODE_DESKTOP_PROVIDER_KEY_OLLAMA'), false, 'nothing to export for a keyless route');
+  // Probes follow the same rule server-side: loopback is keyless, a remote endpoint is not.
+  const realFetch = globalThis.fetch, calls = [];
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async (url, init) => { calls.push([url, init.headers]); return { ok: true, json: async () => ({ data: [{ id: 'qwen3:8b' }] }) }; };
+  assert.deepEqual(await settings.run({ op: 'provider-models', api: 'openai-completions', baseURL: 'http://127.0.0.1:11434/v1' }), { models: ['qwen3:8b'] });
+  assert.deepEqual(calls, [['http://127.0.0.1:11434/v1/models', { authorization: 'Bearer local', 'content-type': 'application/json' }]]);
+  await assert.rejects(settings.run({ op: 'provider-models', api: 'openai-completions', baseURL: 'https://api.groq.com/openai/v1' }), /Enter the API key/);
+  assert.equal((await settings.run({ op: 'provider-test', api: 'openai-completions', baseURL: 'http://localhost:1234/v1', model: 'qwen3:8b' })).ok, true);
+  assert.equal(calls.at(-1)[0], 'http://localhost:1234/v1/chat/completions');
   const removed = await settings.run({ op: 'provider-remove', route: 'gw2' });
-  assert.deepEqual(removed.providers, []);
+  assert.deepEqual(removed.providers.map(provider => provider.route), ['ollama']);
+  await settings.run({ op: 'provider-remove', route: 'ollama' });
   assert.equal(rows.has('llm-pi-ai'), false);
   assert.equal(env.size, 0);
   assert.equal(fs.existsSync(path.join(dir, 'provider-keys.bin')), false);

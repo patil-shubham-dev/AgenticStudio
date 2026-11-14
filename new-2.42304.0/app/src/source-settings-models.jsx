@@ -33,6 +33,7 @@ import {
   relayBaseURLError, OFFICIAL_BASE_URL, coreTakesModelParams, parseTokenCount, CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX,
 } from '../electron/prefs/model-settings.mjs';
 import { CODEX_LOCAL_SERVERS, codexBaseURLError, codexLocalEndpoint, parseCodexModels } from '../electron/prefs/codex-provider.mjs';
+import { isLocalEndpoint } from '../electron/prefs/provider-presets.mjs';
 import { fastTierForModel, speedTiersForModel } from '../electron/preferences.mjs';
 import { coreCapabilities, coreName } from '../electron/core-registry.mjs';
 import { modelDisplayName, modelFamily } from '../electron/prefs/model-families.mjs';
@@ -97,6 +98,8 @@ function ProviderDialog({ initial, protocols, harness = true, coreLabel = '', on
   const [form, setForm] = useState(() => ({ route: initial?.route ?? '', displayName: initial?.displayName ?? '', api: initial?.api ?? protocols[0],
     baseURL: initial?.baseURL ?? '', models: (initial?.models ?? []).join('\n'), imageModels: initial?.imageModels ?? null, contextWindows: { ...(initial?.contextWindows ?? {}) }, apiKey: '' }));
   const [error, setError] = useState(''), [saving, setSaving] = useState(false), [clearKey, setClearKey] = useState(false);
+  // A loopback model server (Ollama, LM Studio) needs no key, like Codex's own local endpoint.
+  const local = isLocalEndpoint(form.baseURL);
   const routeRef = useRef(null), ids = { help: useId() };
   const set = key => event => { const value = event.target.value; setForm(current => ({ ...current, [key]: value })); };
   const submit = async event => {
@@ -104,7 +107,7 @@ function ProviderDialog({ initial, protocols, harness = true, coreLabel = '', on
     if (saving) return;
     let provider;
     try { provider = validateProvider(form); } catch (failure) { setError(failure.message); return; }
-    if (!editing && !form.apiKey.trim()) { setError(t('Enter the API key.')); return; }
+    if (!editing && !form.apiKey.trim() && !local) { setError(t('Enter the API key.')); return; }
     setSaving(true); setError('');
     try { await onSubmit({ provider, previousRoute: initial?.route, apiKey: form.apiKey.trim() ? form.apiKey : clearKey ? null : undefined }); }
     catch (failure) { setError(failure?.message || String(failure)); setSaving(false); }
@@ -141,8 +144,9 @@ function ProviderDialog({ initial, protocols, harness = true, coreLabel = '', on
       <ContextWindowFields ids={splitIds(form.models)} values={form.contextWindows} onChange={contextWindows => setForm(current => ({ ...current, contextWindows }))}/>
       <label className="msx-field"><span className="msx-label">{t('API key')}</span>
         <input data-cds="TextInput" className="cds-input cds-reset" type="password" aria-label={t('API key')} value={form.apiKey} maxLength={4096} autoComplete="off" spellCheck={false}
-          placeholder={editing && initial.hasKey ? t('Saved. Leave empty to keep it.') : 'sk-…'} onChange={set('apiKey')}/>
-        <span className="msx-help">{t('Stored encrypted on this Mac and passed to the core as {env}; never written to settings files.', { env: initial?.keyEnv || t('an environment variable') })}</span>
+          placeholder={editing && initial.hasKey ? t('Saved. Leave empty to keep it.') : local ? t('Not needed for a local server') : 'sk-…'} onChange={set('apiKey')}/>
+        <span className="msx-help">{local && !initial?.hasKey ? t('Not needed for a model server on this Mac. Leave it empty unless your server asks for one.')
+          : t('Stored encrypted on this Mac and passed to the core as {env}; never written to settings files.', { env: initial?.keyEnv || t('an environment variable') })}</span>
       </label>
       {editing && initial.hasKey && <label className="msx-check"><SourceSettingsCheckbox checked={clearKey} disabled={!!form.apiKey} onChange={setClearKey}/><span>{t('Remove the saved key')}</span></label>}
       {error && <p className="msx-error" role="alert">{error}</p>}
@@ -734,7 +738,7 @@ export function SourceModelsSettings({ config = {}, boot, engine, desktopCall, o
 
   // ---- Custom providers (the Harness llm-pi-ai adapter, DeepSeek core only)
   const providerRows = providers.providers.map(provider => settingRow(`provider-${provider.route}`, provider.displayName ? `${provider.displayName} (${provider.route})` : provider.route,
-    `${PROTOCOL_LABELS[provider.api] || provider.api} · ${provider.baseURL} · ${providerModelSummary(provider)} · ${provider.hasKey ? t('key saved') : t('no key')}`,
+    `${PROTOCOL_LABELS[provider.api] || provider.api} · ${provider.baseURL} · ${providerModelSummary(provider)} · ${provider.keyless ? t('no key needed') : provider.hasKey ? t('key saved') : t('no key')}`,
     <div className="msx-actions">
       <SourceSettingsButton size="sm" variant="ghost" disabled={!!providerBusy} aria-label={t('Edit {name}', { name: provider.displayName || provider.route })} onClick={() => setProviderDialog({ initial: provider })}>{t('Edit')}</SourceSettingsButton>
       <SourceSettingsButton size="sm" disabled={!!providerBusy} busy={providerBusy === provider.route} aria-label={t('Remove {name}', { name: provider.displayName || provider.route })}

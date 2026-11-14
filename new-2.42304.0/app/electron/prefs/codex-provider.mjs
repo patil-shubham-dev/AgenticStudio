@@ -16,6 +16,8 @@
 // Chat Completions-only relay belongs on DeepSeek Harness › Custom providers instead.
 let translate = null;
 import('../i18n/index.mjs').then(module => { translate = module.t; }, () => {});
+// The loopback rule is shared with the custom-provider presets (provider-presets.mjs).
+import { isLocalEndpoint } from './provider-presets.mjs';
 const t = (source, values) => translate ? translate(source, values)
   : values ? source.replace(/\{(\w+)\}/g, (match, key) => Object.hasOwn(values, key) ? String(values[key]) : match) : source;
 
@@ -52,10 +54,7 @@ export const CODEX_LOCAL_SERVERS = Object.freeze([
   Object.freeze({ id: 'ollama', name: 'Ollama', baseURL: 'http://127.0.0.1:11434/v1' }),
 ]);
 /** Whether a base URL is on this Mac (127.0.0.1, localhost, ::1): a local model server, which takes no key. */
-export function codexLocalEndpoint(value) {
-  try { const host = new URL(String(value ?? '').trim()).hostname.replace(/^\[|\]$/g, ''); return host === '127.0.0.1' || host === 'localhost' || host === '::1'; }
-  catch { return false; }
-}
+export const codexLocalEndpoint = isLocalEndpoint;
 
 /** Model ids from text (one per line, or comma/space separated) or an array; throws a user-facing Error. */
 export function parseCodexModels(value) {

@@ -86,7 +86,7 @@ import { cleanErrorReason } from "./action-error-model.mjs";
 import { useExtensionImport } from "./source-extension-import.jsx";
 import { allCores, registerCores } from "../electron/core-registry.mjs";
 import { SourceBrandLogo } from "./source-brand-logo.jsx";
-import { PRESETS, presetById, presetDisplayName, presetRoute } from "../electron/prefs/provider-presets.mjs";
+import { PRESETS, isLocalEndpoint, presetById, presetDisplayName, presetRoute } from "../electron/prefs/provider-presets.mjs";
 import { modelDisplayName } from "../electron/prefs/model-families.mjs";
 import { OFFICIAL_BASE_URL, PROVIDER_PROTOCOLS } from "../electron/prefs/model-settings.mjs";
 import { t } from "../electron/i18n/index.mjs";
@@ -109,6 +109,9 @@ function ConnectCard({ desktopCall, onDone, onBack, onOpenExternal }) {
   const [busy, setBusy] = useState(""), [error, setError] = useState("");
   const keyRef = useRef(null), ids = { base: useId(), key: useId(), model: useId(), note: useId() };
   const preset = presetById(form.preset), variant = preset.variants.find(entry => entry.id === form.variant) ?? preset.variants[0];
+  // A loopback model server (Ollama, LM Studio) needs no key. DeepSeek's built-in connection is its relay path,
+  // which still requires one, so a local URL typed under that preset keeps the key rule.
+  const keyless = !preset.builtIn && isLocalEndpoint(form.baseURL);
   const suggestions = useMemo(() => [...new Set([...(fetched ?? []), ...preset.models])].slice(0, 40), [fetched, preset]);
   const set = (patch) => { setForm(current => ({ ...current, ...patch })); setError(""); };
   const choosePreset = (next) => { setForm(formFor(next)); setFetched(null); setError(""); keyRef.current?.focus(); };
@@ -130,7 +133,7 @@ function ConnectCard({ desktopCall, onDone, onBack, onOpenExternal }) {
     if (busy) return;
     const model = form.model.trim();
     if (!form.baseURL.trim()) { setError(t("Enter the API base URL.")); return; }
-    if (!apiKey.trim()) { setError(t("Enter the API key.")); keyRef.current?.focus(); return; }
+    if (!keyless && !apiKey.trim()) { setError(t("Enter the API key.")); keyRef.current?.focus(); return; }
     if (!model) { setError(t("Choose a model.")); return; }
     setError("");
     // The stage that failed, for the message (state is stale inside this handler).
@@ -193,11 +196,12 @@ function ConnectCard({ desktopCall, onDone, onBack, onOpenExternal }) {
         <span className="sob-label-row"><label className="sob-label" htmlFor={ids.key}>{t("API key")}</label>
           {variant.keyUrl && <button type="button" className="sob-link" onClick={() => onOpenExternal(variant.keyUrl)}>{t("Get a key")} ↗</button>}</span>
         <input id={ids.key} ref={keyRef} type="password" data-cds="TextInput" className="cds-input cds-reset" value={apiKey} spellCheck={false} autoComplete="off"
-          placeholder="sk-…" disabled={!!busy} onChange={event => { setApiKey(event.target.value); setError(""); }} />
+          placeholder={keyless ? t("Not needed for a local server") : "sk-…"} disabled={!!busy} onChange={event => { setApiKey(event.target.value); setError(""); }} />
+        {keyless && <span className="sob-muted">{t("A model server on this computer takes no key. Leave it empty unless your server asks for one.")}</span>}
       </div>
       <div className="sob-field">
         <span className="sob-label-row"><label className="sob-label" htmlFor={ids.model}>{t("Model")}</label>
-          <button type="button" className="sob-link" disabled={fetching || !!busy || !apiKey.trim()} onClick={fetchModels}>{fetching ? t("Fetching…") : t("Fetch models")}</button></span>
+          <button type="button" className="sob-link" disabled={fetching || !!busy || (!keyless && !apiKey.trim())} onClick={fetchModels}>{fetching ? t("Fetching…") : t("Fetch models")}</button></span>
         <input id={ids.model} data-cds="TextInput" className="cds-input cds-reset" value={form.model} spellCheck={false} autoCapitalize="off" autoComplete="off"
           placeholder={t("Model id")} disabled={!!busy} onChange={event => set({ model: event.target.value })} />
         {suggestions.length > 0 && <div className="sob-chips" role="listbox" aria-label={t("Suggested models")}>
@@ -239,7 +243,7 @@ function ConnectCard({ desktopCall, onDone, onBack, onOpenExternal }) {
         <SourceSettingsButton type="submit" variant="primary" size="lg" className="sob-wide" busy={!!busy}>{busy ? busyLabel : t("Test and continue")}</SourceSettingsButton>
         <SourceSettingsButton variant="ghost" disabled={!!busy} onClick={onBack}>{t("Back")}</SourceSettingsButton>
       </div>
-      <p id={ids.note} className="sob-legal">{t("Your key is stored encrypted on this Mac and only sent to the endpoint above. Testing sends one tiny request to it.")}</p>
+      <p id={ids.note} className="sob-legal">{keyless ? t("No key is needed for a model server on this computer. Testing sends one tiny request to it.") : t("Your key is stored encrypted on this Mac and only sent to the endpoint above. Testing sends one tiny request to it.")}</p>
       </div>
     </form>
   );

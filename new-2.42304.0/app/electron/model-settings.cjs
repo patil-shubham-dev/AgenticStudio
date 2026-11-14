@@ -164,7 +164,7 @@ function createModelSettings({ getConfig, getClient, app, getHarnessProfile = ()
   async function refreshCatalogRows() {
     const profile = getHarnessProfile();
     if (!profile?.setManagedRow) return;
-    const relay = prefs().relayCatalogRow(readConnection()), providers = prefs().providerOverlayRow(readProviders());
+    const relay = prefs().relayCatalogRow(readConnection()), providers = prefs().providerOverlayRow(readProviders(), readKeys());
     if (relay) await profile.setManagedRow(prefs().DEEPSEEK_ROW_ID, relay);
     if (providers) await profile.setManagedRow(prefs().PROVIDER_ROW_ID, providers);
   }
@@ -186,7 +186,7 @@ function createModelSettings({ getConfig, getClient, app, getHarnessProfile = ()
     writeKeys(keys);
     try { writeAtomic(providersFile(), JSON.stringify({ version: 1, providers }, null, 2) + "\n", 0o644); }
     catch (error) { try { writeKeys(previousKeys); } catch {} throw error; }
-    const row = prefs().providerOverlayRow(providers);
+    const row = prefs().providerOverlayRow(providers, keys);
     if (row) await profile.setManagedRow(prefs().PROVIDER_ROW_ID, row);
     else await profile.removeManagedRow(prefs().PROVIDER_ROW_ID);
     exportKeys(providers, keys, previousRoutes);
@@ -196,7 +196,10 @@ function createModelSettings({ getConfig, getClient, app, getHarnessProfile = ()
     return {
       available: !!getHarnessProfile()?.setManagedRow,
       protocols: [...prefs().PROVIDER_PROTOCOLS],
-      providers: readProviders().map(provider => ({ ...provider, keyEnv: prefs().providerKeyEnv(provider.route), hasKey: !!keys[provider.route] })),
+      providers: readProviders().map(provider => {
+        const hasKey = !!keys[provider.route];
+        return { ...provider, keyEnv: prefs().providerKeyEnv(provider.route), hasKey, ...(!hasKey && prefs().isLocalEndpoint(provider.baseURL) ? { keyless: true } : {}) };
+      }),
     };
   }
   // ---- Codex endpoint
@@ -300,9 +303,11 @@ function createModelSettings({ getConfig, getClient, app, getHarnessProfile = ()
     const key = typeof apiKey === "string" ? apiKey.trim() : "";
     if (!key && !keyless) throw new Error("Enter the API key.");
     if (key.length > 4096 || /[\x00-\x1f\x7f]/.test(key)) throw new Error("Invalid API key.");
+    // A keyless local server still gets an inert credential: the core's clients (pi-ai) refuse to send without one.
+    const auth = key || "local";
     const headers = api === "anthropic-messages"
-      ? { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" }
-      : { ...(key ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json" };
+      ? { "x-api-key": auth, "anthropic-version": "2023-06-01", "content-type": "application/json" }
+      : { authorization: `Bearer ${auth}`, "content-type": "application/json" };
     const answer = async (response) => {
       let detail = "";
       try { const body = await response.json(); detail = body?.error?.message || body?.message || body?.error || ""; } catch {}
@@ -438,6 +443,8 @@ function createModelSettings({ getConfig, getClient, app, getHarnessProfile = ()
         if (p.apiKey.length > 4096 || /[\x00-\x1f\x7f]/.test(p.apiKey.trim())) throw new Error("Invalid API key.");
         keys[provider.route] = p.apiKey.trim();
       } else if (p.apiKey === null) delete keys[provider.route];
+      // A local model server (Ollama, LM Studio) needs no key; every other endpoint does.
+      if (!keys[provider.route] && !prefs().isLocalEndpoint(provider.baseURL)) throw new Error("Enter the API key.");
       if (index >= 0) providers[index] = provider; else providers.push(provider);
       await applyProviders(providers, keys, previousRoutes);
       return providersView();
@@ -452,9 +459,10 @@ function createModelSettings({ getConfig, getClient, app, getHarnessProfile = ()
     }
     // First-run quick setup (src/source-onboarding.jsx, prefs/provider-presets.mjs): a typed endpoint and key,
     // tested the way the core will call it (a 1-token request) or asked for its models. The key never goes back.
+    // A loopback endpoint (Ollama, LM Studio) is asked keyless; the renderer never decides that.
     if (p.op === "provider-test" || p.op === "provider-models") {
       const api = prefs().PROVIDER_PROTOCOLS.includes(p.api) ? p.api : "anthropic-messages";
-      return probeEndpoint({ op: p.op === "provider-models" ? "models" : "test", api, baseURL: p.baseURL, apiKey: p.apiKey, model: p.model });
+      return probeEndpoint({ op: p.op === "provider-models" ? "models" : "test", api, baseURL: p.baseURL, apiKey: p.apiKey, model: p.model, keyless: prefs().isLocalEndpoint(p.baseURL) });
     }
     if (p.op?.startsWith?.("codex-provider-")) {
       await loadingCodex;

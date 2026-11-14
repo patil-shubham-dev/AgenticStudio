@@ -8,14 +8,36 @@
 // /v1/messages appended, openai bases /chat/completions (or /responses).
 // The core's Anthropic client sends the key as x-api-key, so a vendor whose
 // Anthropic endpoint wants Bearer only (OpenRouter) uses its OpenAI endpoint.
-// Endpoints and model ids from the vendors' docs, 2026-10-04
-// (work/onboarding-reference/providers.md).
+// Endpoints and model ids from the vendors' docs, 2026-10-04 and 2026-11-14
+// (work/onboarding-reference/providers.md). GitHub Models is not listed: it
+// was retired on 2026-07-30 (docs.github.com/en/github-models).
+//
+// Ollama and LM Studio serve on loopback and need no key (isLocalEndpoint);
+// every other preset expects a key from its keyUrl, free tier or paid.
 
 export const PRESETS = Object.freeze([
   {
     id: 'deepseek', brand: 'deepseek', name: 'DeepSeek', builtIn: true, api: 'anthropic-messages',
     variants: [{ id: 'official', label: 'Official API', baseURL: 'https://api.deepseek.com/anthropic', keyUrl: 'https://platform.deepseek.com/api_keys' }],
     models: ['deepseek-v4-pro', 'deepseek-flash'],
+  },
+  {
+    id: 'groq', brand: 'groq', name: 'Groq', api: 'openai-completions',
+    variants: [{ id: 'official', label: 'Official API', baseURL: 'https://api.groq.com/openai/v1', keyUrl: 'https://console.groq.com/keys' }],
+    models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+    note: 'A free API key covers the hosted open models within the free tier’s rate limits.',
+  },
+  {
+    id: 'cerebras', brand: 'cerebras', name: 'Cerebras', api: 'openai-completions',
+    variants: [{ id: 'official', label: 'Official API', baseURL: 'https://api.cerebras.ai/v1', keyUrl: 'https://cloud.cerebras.ai/' }],
+    models: ['gpt-oss-120b', 'qwen-3.8-27b'],
+    note: 'A free API key covers shared inference within the free tier’s rate limits.',
+  },
+  {
+    id: 'mistral', brand: 'mistral', name: 'Mistral', api: 'openai-completions',
+    variants: [{ id: 'official', label: 'Official API', baseURL: 'https://api.mistral.ai/v1', keyUrl: 'https://console.mistral.ai/api-keys' }],
+    models: ['mistral-large-latest', 'mistral-small-latest', 'codestral-latest'],
+    note: 'The free Experiment plan covers the hosted models within its rate limits.',
   },
   {
     id: 'glm', reasoning: true, brand: 'zhipu', name: 'GLM', vendor: 'Zhipu', api: 'anthropic-messages',
@@ -80,7 +102,19 @@ export const PRESETS = Object.freeze([
     id: 'openrouter', brand: 'openrouter', name: 'OpenRouter', api: 'openai-completions',
     variants: [{ id: 'official', label: 'Official API', baseURL: 'https://openrouter.ai/api/v1', keyUrl: 'https://openrouter.ai/settings/keys' }],
     models: [],
-    note: 'Model ids carry the vendor, e.g. qwen/qwen3.8-max. Use Fetch models to list them.',
+    note: 'Model ids carry the vendor, e.g. qwen/qwen3.8-max; ids ending in :free cost nothing. Use Fetch models to list them.',
+  },
+  {
+    id: 'ollama', brand: 'ollama', name: 'Ollama', api: 'openai-completions',
+    variants: [{ id: 'official', label: 'Local server', baseURL: 'http://127.0.0.1:11434/v1', keyUrl: null }],
+    models: [],
+    note: 'Runs on this computer and needs no API key. Start Ollama, then use Fetch models.',
+  },
+  {
+    id: 'lmstudio', brand: 'lmstudio', name: 'LM Studio', api: 'openai-completions',
+    variants: [{ id: 'official', label: 'Local server', baseURL: 'http://127.0.0.1:1234/v1', keyUrl: null }],
+    models: [],
+    note: 'Runs on this computer and needs no API key. Start the LM Studio server, then use Fetch models.',
   },
   {
     id: 'custom', name: 'Custom', api: 'anthropic-messages',
@@ -96,6 +130,17 @@ const REASONING_BASE_URLS = new Set(PRESETS.filter(preset => preset.reasoning).f
 function normalizeBaseURL(url) { return String(url ?? '').trim().replace(/\/+$/, '').toLowerCase(); }
 /** Whether a provider endpoint is one of the thinking presets' official endpoints. */
 export const isReasoningPresetEndpoint = (baseURL) => REASONING_BASE_URLS.has(normalizeBaseURL(baseURL));
+
+/**
+ * Whether a base URL is on this machine (127.0.0.1, localhost, ::1): a local model server, which normally
+ * takes no key (Ollama, LM Studio). The Codex endpoint uses the same rule (codex-provider.mjs).
+ */
+export function isLocalEndpoint(value) {
+  try {
+    const host = new URL(String(value ?? '').trim()).hostname.replace(/^\[|\]$/g, '');
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  } catch { return false; }
+}
 
 export const presetById = (id) => PRESETS.find((preset) => preset.id === id) ?? null;
 

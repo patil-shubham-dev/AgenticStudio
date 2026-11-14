@@ -117,6 +117,17 @@ test('custom provider definitions and the managed llm-pi-ai overlay row', async 
   assert.equal(providerOverlayRow([]), null);
   assert.deepEqual(providerOverlayRow([provider]), { config: { providers: { 'my-gw': { displayName: 'Gateway', api: 'openai-completions', baseURL: 'https://gw.example.com/v1',
     apiKeyEnv: 'CODE_DESKTOP_PROVIDER_KEY_MY_GW', models: [{ id: 'gpt-4.1-mini', name: 'GPT-4.1 Mini', input: ['text', 'image'] }, { id: 'qwen3-coder', name: 'Qwen 3 Coder', reasoningEfforts: { off: null, low: 'low', medium: 'medium', high: 'high' } }] } } } });
+  // A loopback provider saved without a key runs keyless: no apiKeyEnv (MISSING_CREDENTIAL), an inert auth header.
+  const local = validateProvider({ route: 'ollama', baseURL: 'http://127.0.0.1:11434/v1', models: ['qwen3:8b'] });
+  assert.deepEqual(providerOverlayRow([local], {}), { config: { providers: { ollama: { api: 'openai-completions', baseURL: 'http://127.0.0.1:11434/v1',
+    headers: { authorization: 'Bearer local' }, models: [{ id: 'qwen3:8b', name: 'Qwen 3', reasoningEfforts: { off: null, low: 'low', medium: 'medium', high: 'high' } }] } } } });
+  assert.equal(providerOverlayRow([local]).config.providers.ollama.headers.authorization, 'Bearer local', 'no key map means no stored key');
+  const keyedLocal = providerOverlayRow([local], { ollama: 'k' }).config.providers.ollama;
+  assert.equal(keyedLocal.apiKeyEnv, 'CODE_DESKTOP_PROVIDER_KEY_OLLAMA');
+  assert.equal('headers' in keyedLocal, false, 'a stored key wins over the inert one');
+  assert.equal(providerOverlayRow([provider], {}).config.providers['my-gw'].apiKeyEnv, 'CODE_DESKTOP_PROVIDER_KEY_MY_GW', 'remote stays keyed');
+  const localClaude = validateProvider({ route: 'local-claude', api: 'anthropic-messages', baseURL: 'http://localhost:8080', models: ['claude-sonnet-5-5'] });
+  assert.deepEqual(providerOverlayRow([localClaude], {}).config.providers['local-claude'].headers, { 'x-api-key': 'local' });
 });
 
 test('model ids the cores list: Qwen `(authType)` suffixes and models.dev `@` ids', () => {

@@ -20,7 +20,7 @@
 // i18n is loaded lazily: model-settings.cjs require()s this module while its own
 // import() of it may still be in flight, which any static dependency would break.
 // provider-presets.mjs is a leaf module (no imports), so loading it statically is safe.
-import { isReasoningPresetEndpoint } from './provider-presets.mjs';
+import { isLocalEndpoint, isReasoningPresetEndpoint } from './provider-presets.mjs';
 import { modelFamily, modelDisplayName } from './model-families.mjs';
 let translate = null;
 import('../i18n/index.mjs').then(module => { translate = module.t; }, () => {});
@@ -390,6 +390,8 @@ const withContextWindows = windows => (Object.keys(windows).length ? { contextWi
 
 /** The env var the core reads a route's key from. */
 export const providerKeyEnv = route => `CODE_DESKTOP_PROVIDER_KEY_${String(route).toUpperCase().replace(/-/g, '_')}`;
+// Re-exported for the main process: model-settings.cjs reads it through this module's namespace.
+export { isLocalEndpoint };
 
 /** Strict check of one provider definition (no key); throws a user-facing Error. */
 export function validateProvider(value) {
@@ -464,15 +466,31 @@ export function providerModelEntry(provider, id) {
   };
 }
 
-/** The managed `llm-pi-ai` overlay row for the providers, or null to remove it. */
-export function providerOverlayRow(providers) {
+// A local model server (Ollama, LM Studio) answers without a key, but the core's clients still demand a
+// credential before they send: the row carries an inert one, and pi-ai only checks that the header exists.
+const KEYLESS_AUTH = Object.freeze({
+  'openai-completions': Object.freeze({ authorization: 'Bearer local' }),
+  'openai-responses': Object.freeze({ authorization: 'Bearer local' }),
+  'anthropic-messages': Object.freeze({ 'x-api-key': 'local' }),
+});
+
+/**
+ * The managed `llm-pi-ai` overlay row for the providers, or null to remove it. `keys` is the stored key map
+ * (route → key): a loopback provider without one is keyless, so its row names no apiKeyEnv (a named-but-missing
+ * credential is MISSING_CREDENTIAL) and carries an inert auth header instead.
+ */
+export function providerOverlayRow(providers, keys = null) {
   const list = normalizeProviders(providers);
   if (!list.length) return null;
-  return { config: { providers: Object.fromEntries(list.map(provider => [provider.route, {
-    ...(provider.displayName ? { displayName: provider.displayName } : {}),
-    api: provider.api, baseURL: provider.baseURL, apiKeyEnv: providerKeyEnv(provider.route),
-    models: provider.models.map(id => providerModelEntry(provider, id)),
-  }])) } };
+  return { config: { providers: Object.fromEntries(list.map(provider => {
+    const keyless = !keys?.[provider.route] && isLocalEndpoint(provider.baseURL);
+    return [provider.route, {
+      ...(provider.displayName ? { displayName: provider.displayName } : {}),
+      api: provider.api, baseURL: provider.baseURL,
+      ...(keyless ? { headers: { ...KEYLESS_AUTH[provider.api] } } : { apiKeyEnv: providerKeyEnv(provider.route) }),
+      models: provider.models.map(id => providerModelEntry(provider, id)),
+    }];
+  })) } };
 }
 
 // ---- API connection (DeepSeek core): the official API or a third-party relay
