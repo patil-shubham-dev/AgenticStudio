@@ -1,0 +1,12 @@
+# The sources are byte-identical on every platform.
+#
+# The test suites read the files and match strings that span lines (a template literal
+# that ends in "...\nTake a screenshot instead." is a different string when the file
+# was checked out with CRLF), so a Windows checkout with core.autocrlf=true changed
+# what the code contained and failed tests that pass on macOS. Keeping the working
+# tree LF on every platform makes the checkout match the repository, and the strings
+# the sources contain are the strings the dictionaries and the assertions know.
+#
+# Binary files (.png, .webp, .tgz, .asar) are detected as such by git and are never
+# converted (text=auto).
+* text=auto eol=lf
