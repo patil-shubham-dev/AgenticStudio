@@ -16,6 +16,7 @@ window that can use any model available, prioritizing the user's free-tier API k
 | `Difference.md` | Gap analysis: SPEC vs what this repo currently implements (missing / extra / improvements). |
 | `OpenCode-Integration.md` | Investigation + integration plan for using the locally installed OpenCode (v2.2.6) as a model/provider backend. |
 | `REVERSE.md` | Technical reconstruction reference: verified architecture map, IPC/core/design-token inventory, feature status, integrations, roadmap. Update it when behavior it describes changes. |
+| `AUDIT.md` | Evidence-based repository audit (2026-11-14): environment/build state, upstream divergence, multi-provider architecture, feature parity, prioritized roadmap. |
 | `new-2.42304.0/` | Current app source tree (New UI, recreated from Claude Desktop 2.42304.0). |
 | `OpenClaude Desktop-win32-x64/` | Packaged Windows build (gitignored artifact, do not commit). |
 | `old-2.31226.0/` | Removed old-UI tree — deletion committed (`0dee8b0`); history retains it. Do not restore. |

@@ -14,8 +14,8 @@ exist yet is marked **NEW** with its intended name. Build plan is in §4.
 
 | Target | What it is | Evidence |
 |---|---|---|
-| Repo source `new-2.42304.0/app` | Electron+React UI, components sliced from official Claude Desktop 2.42304.0 by 40 `scripts/extract-*.mjs` generators | Full inventory; **713** `*.test.mjs` files |
-| Repo source `new-2.42304.0/harness` | Backend cores: DeepSeek Harness (dsh runtime, 34 vendored packages), ACP bridge (Gemini/Qwen/Kimi/MiniMax), OpenCode bridge (OpenCode/MiMo), ZCode bridge, Codex app-server protocol | Full inventory; **86** `*.test.mjs` suites (`npm test`) / 101 files incl. 14 smokes (REVERSE.md §4.8) |
+| Repo source `new-2.42304.0/app` | Electron+React UI, components sliced from official Claude Desktop 2.42304.0 by 48 `scripts/extract-*.mjs` generators | Full inventory; **713** `*.test.mjs` files |
+| Repo source `new-2.42304.0/harness` | Backend cores: DeepSeek Harness (dsh runtime, 34 vendored packages), ACP bridge (Gemini/Qwen/Kimi/MiniMax), OpenCode bridge (OpenCode/MiMo), ZCode bridge, Codex app-server protocol | Full inventory; **90** `*.test.mjs` suites (`npm test`) / 105 files incl. 14 smokes (REVERSE.md §4.8) |
 | Shipped build `OpenClaude Desktop-win32-x64/` | Packaged Windows build: `app.asar` (48.4 MB) + `resources/harness/`, Electron 44.4.3, app v0.2.187 | REA `analyze_javascript_application` on the asar (module graph + integrity; see §5) |
 | Official Claude Desktop | **Not installed on this machine** (only data folders `%LOCALAPPDATA%\Claude*` remain). Its feature surface is recovered via the extracted components, their generators, and the 713 parity tests (e.g. `composer-claude-parity`, `transcript-parity-models`) | Indirect via the above |
 

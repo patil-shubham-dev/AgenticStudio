@@ -5,7 +5,7 @@
 harness** that runs on the user's free-tier API keys, with the locally installed
 **OpenCode** as an additional zero-key provider backend.
 
-**Last updated:** 2026-11-13 · **Revision:** r1 (initial baseline) · **Revision history:** §11
+**Last updated:** 2026-11-14 · **Revision:** r2 (audit refresh) · **Revision history:** §11
 
 This file is the project's **technical source of truth**. It records how the codebase
 actually works — entry points, IPC surface, state, persistence, design tokens, assets,
@@ -40,7 +40,7 @@ Claude-Desktop-Clone/
 │   │   ├── electron/             ← main process (CJS), preload, services
 │   │   ├── src/                  ← renderer (plain ESM JS + JSX, zero TypeScript)
 │   │   ├── src/generated/        ← 1557 files sliced from official Claude Desktop
-│   │   ├── scripts/              ← extract-*.mjs generators, prepare-ui.mjs, packaging, ~120 *-ui-test.mjs
+│   │   ├── scripts/              ← 48 extract-*.mjs generators, prepare-ui.mjs, packaging, 78 *-ui-test.mjs
 │   │   ├── tests/                ← 713 *.test.mjs (node --test)
 │   │   ├── public/               ← static assets (images/illustrations, third-party fonts license)
 │   │   └── native/computer-use/  ← macOS-only SwiftPM package
@@ -48,13 +48,13 @@ Claude-Desktop-Clone/
 │   │   ├── bin/codex-app-server.mjs
 │   │   ├── packages/             ← 5 packages (see §4)
 │   │   ├── vendor-packages/      ← 68 files: 67 deepseek-ai-dsh-* tarballs + workflow-build.json
-│   │   ├── tests/                ← 86 *.test.mjs + 14 *-smoke.mjs + 1 fixture = 101 files
+│   │   ├── tests/                ← 90 *.test.mjs + 14 *-smoke.mjs + 1 fixture = 105 files
 │   │   └── profile/              ← cordis.yml template + cordis.patch.yml
 │   ├── claude-ext/               ← extension docs
 │   ├── scripts|tools/            ← extraction/analysis tooling
 │   └── docs/                     ← windows.md, windows-bugs.md (+ images)
 ├── OpenClaude Desktop-win32-x64/ ← packaged Windows build (gitignored artifact)
-└── reference/                    ← ABSENT (see §2.6 — build blocker)
+└── reference/                    ← ABSENT (see §6.6 — build blocker)
 ```
 
 Rules already encoded in `AGENTS.md`: never commit secrets / `node_modules/` /
@@ -67,7 +67,7 @@ must not be restored.
 
 Entry: `new-2.42304.0/app/package.json` → `"main": "electron/main.cjs"`
 (name `code-desktop-local`, version **0.2.187**, `"type": "module"` — the `.cjs`
-extension is what keeps the main process CommonJS). **4699 lines.**
+extension is what keeps the main process CommonJS). **4698 lines.**
 
 `app/electron/setup-requirements.cjs` enforces Node ≥ 22.19 at runtime via
 `MIN_NODE = [22, 19, 0]` (there is **no `engines` field** in package.json).
@@ -209,6 +209,8 @@ Overridable via `CODE_DESKTOP_DATA` / `CODE_DESKTOP_DATA_DIR` env.
 - Repackaging the shipped ASAR is a **release action** — never done silently
   (`AGENTS.md` rule 10). Shipped build: `OpenClaude Desktop-win32-x64/`
   (Electron 44.4.3, app v0.2.187, app.asar ≈ 48.4 MB + `resources/harness/`).
+  ⚠️ The shipped build predates the v0.4.0 sync, the windows-beta sync and the
+  OpenCode v2 adapter — stale vs source (AUDIT.md §2).
 
 ---
 
@@ -216,11 +218,11 @@ Overridable via `CODE_DESKTOP_DATA` / `CODE_DESKTOP_DATA_DIR` env.
 
 | Subsystem | Language / format | Runtime | Notes |
 |---|---|---|---|
-| `app/electron/**` | CommonJS `.cjs` (+ `.mjs` models) | Electron 44.4.3 main | `main.cjs` 4699 lines; window/IPC/permissions |
+| `app/electron/**` | CommonJS `.cjs` (+ `.mjs` models) | Electron 44.4.3 main | `main.cjs` 4698 lines; window/IPC/permissions |
 | `app/src/**` | ESM `.mjs` + `.jsx` (**zero TS**) | Chromium renderer, React **19.3.0** | Vite 8.3.0, `@vitejs/plugin-react` 6.1.1 |
 | `app/src/generated/**` | ESM `.mjs` (1029) + `.js` (473) + `.json` (46) + `.cjs` (2) + `.css` (1) + `.webp` (6) = **1557 files** | renderer | generated — never hand-edit (§2.5) |
 | `app/tests/**` | `node:test` `.test.mjs` — **713 files** | Node ≥22.19 | `--test-concurrency=1` |
-| `app/scripts/**` | `.mjs` generators + ~120 `*-ui-test.mjs` Electron suites | Node/Electron | 49 `extract-*.mjs` |
+| `app/scripts/**` | `.mjs` generators + 78 `*-ui-test.mjs` Electron suites | Node/Electron | 48 `extract-*.mjs` |
 | `app/native/computer-use/` | **Swift 5.9 / SwiftPM** (macOS 14+): `ComputerUseCore` (23 `.swift`), `ComputerUseBridge` (1), `ComputerUseNAPI` (C glue, 0 swift), Tests (12) | macOS N-API addon `build/computer_use.node` | **Windows skips it** (`package-win.mjs`) |
 | `harness/**` | ESM `.js`/`.mjs` | Node ≥22.19 | pnpm 11 workspace |
 | `poc/opencode/**` | ESM `.mjs` | Node 26 | isolated PoC, not in app build |
@@ -257,7 +259,7 @@ desktop.onEvent(e => …);                // e.kind ∈ 24 known kinds
 
 - **1557 files** (Get-ChildItem count): 1029 `.mjs`, 473 `.js`, 46 `.json`, 2 `.cjs`,
   1 `.css`, 6 `.webp`, across 42 subdirs + 4 top-level files.
-- Produced by **49 `app/scripts/extract-*.mjs` generators**; each has a paired
+- Produced by **48 `app/scripts/extract-*.mjs` generators**; each has a paired
   `verify-gen-*.mjs` check executed by `scripts/prepare-ui.mjs`.
 - Repo rule (AGENTS.md rule 3): **regenerate over hand-edit**; if forced to hand-edit,
   say so in the commit message.
@@ -356,16 +358,19 @@ applied to all three and kept byte-identical.
 
 ### 4.8 Harness tests
 
-`harness/tests/` = **86 `*.test.mjs`** (what `npm test` runs) + **14
+`harness/tests/` = **90 `*.test.mjs`** (what `npm test` runs) + **14
 `*-smoke.mjs`** (`acp-bridge-smoke`, `opencode-bridge-smoke`, `zcode-bridge-smoke`,
 `fake-model-smoke`, `live-smoke`, `hook-context-smoke`, `http-hook-smoke`,
 `tool-selector-smoke`, `review-rewind-smoke`, `workflow-child-tools-smoke`,
 `opencode-bridge-workflow-agents-smoke`, `zcode-bridge-workflows-smoke`,
 `zcode-bridge-instructions-smoke`, `zcode-bridge-session-scope-smoke`) + 1 helper
-(`workflow-core-fixture.mjs`) = 101 files.
+(`workflow-core-fixture.mjs`) = 105 files.
 
-> Correction: earlier docs claimed "113 harness suites". No counting method
-> produces 113. Cite **86** (npm-test suites) or **101** (all files incl. smokes).
+> Correction history: earlier docs claimed "113 harness suites" (no counting method
+> produces 113); the pre-adapter count was **86**; the OpenCode v2 adapter tests
+> brought it to **90** as of r2. The last full run: 622 tests / 529 pass / 88 fail /
+> 5 skipped — failures are baseline Windows-platform classes plus import crashes
+> from missing packages (§10.2).
 
 Key e2e evidence: `codex-thread-lifecycle.test.mjs` runs the real Harness core
 against a scripted Anthropic-Messages loopback model (no key, no network, private
@@ -401,9 +406,9 @@ this table is the implementation-verified index.
 | Watch/record | screen observation | ◐/✔ | `watch-record:*` (5 actions), event `watch-record-complete` |
 | File previews | secure custom-scheme rendering | ✔ | `file-preview` protocol + `preview-*` (49 actions, `preview-service.cjs`) |
 | Provider/model settings UI | per-core | ✔ | `model-settings.cjs`, `customize-store` |
-| Local models (Ollama / LM Studio) | not in original | planned | **Part 1 ships via OpenAI-compatible adapter** (features.md) |
-| OpenCode as provider backend | not in original | **planned** | PoC validated (`OpenCode-Integration.md`); bridge exists for OpenCode/MiMo (`harness/packages/opencode-bridge`) — PoC findings in §7 |
-| Free-tier keys | not in original | **in progress** | OpenRouter/Gemini/Groq/GitHub Models/Mistral/Cerebras/SambaNova presets (N7) recorded in features.md; keys via safeStorage (§4.5) |
+| Local models (Ollama / LM Studio) | not in original | ◐ detection only | `prefs/codex-provider.mjs` probes LM Studio :1234 / Ollama :11434 keyless (`CODEX_LOCAL_SERVERS`); first-class adapter still **Part 1 via the pi-ai row / universal core** (features.md) |
+| OpenCode as provider backend | not in original | ✔ **implemented (v2 adapter)** | stages A–D (`0fa83e0`, `a38ae8c`, `7342773`, `c28c5e0`): generation-aware server layer, dynamic 2.x discovery, 2.x turn+stream, attach-first server + 2.x session surface; live E2E `poc/opencode/e2e-stage-d.json`; details §7.2 |
+| Free-tier keys | not in original | ◐ bridge-side encoding exists | opencode-bridge handles free tiers (`flavor.js` `freeProviders`, `models.js` providerRank, 429 retry-after; Kimi "free tier ended" hint); the N7 vendor preset **registry** (OpenRouter/Gemini/Groq/GitHub Models/Mistral/Cerebras rows) is still missing (features.md) |
 
 **Deliberate deviations (not gaps):** branding stays "OpenClaude Desktop"; old-UI
 tree (`old-2.31226.0/`) deleted; engine is universal (model-agnostic cores) instead of
@@ -472,12 +477,22 @@ reference snapshot or properly licensed material — never redrawn ad hoc.
 from the repo** (verified at repo root and under `new-2.42304.0/`). Consequences:
 
 - `prepare:ui` / `npm run build` **cannot run in-repo** until it is restored.
-- The shipped `OpenClaude Desktop-win32-x64/` build was produced on a machine that
-  had the snapshot; the extracted `src/generated/` tree keeps the source-equivalent
-  of most UI code, which is why tests still run without it.
-- Restoring `reference/` is a Phase-0 prerequisite for any UI-affecting work
-  (roadmap §8). It is NOT in git (asset size); it must come from the original app
-  install snapshot the project was created from.
+- Most UI code is safe: the extracted `src/generated/` tree (1557 files, committed)
+  keeps the source-equivalent, and most tests never touch the snapshot. **But 164
+  `*.test.mjs` files read the snapshot directly and fail with ENOENT** when run
+  without it — they are not skipped (only `turn-plan-generated.test.mjs` has an
+  existence guard). The r1 claim that "tests still run without it" was wrong for
+  those files (audit finding 2026-11-14, AUDIT.md §5).
+- **`node_modules` is absent in `app/` and `harness/`** (never installed on this
+  machine): 193 app test files crash at import (react, xterm, prosemirror, …) and
+  29/90 harness test files crash at import (`@deepseek-ai/*` ×26, `undici` ×3,
+  `zod` ×1); the DeepSeek builtin core cannot start. `npm install` in both is the
+  documented build step (AGENTS.md) and the audit's recommended first action
+  (AUDIT.md §6 P0).
+- Restoring `reference/` is the prerequisite for any UI-affecting work (§8 Phase 6).
+  It is NOT in git (asset size; gitignored at `new-2.42304.0/.gitignore`); it must
+  come from the original Claude Desktop 2.42304.0 install snapshot
+  (`installed-2.42304.0-20261017`) the project was created from.
 
 ---
 
@@ -492,7 +507,21 @@ core→app notifications, projected into state by `codex-app-server`'s
 projection/workflow modules. Provider routing, approvals, sandbox-fs/shell live in
 `harness/packages/codex-app-server` (47 src files).
 
-### 7.2 OpenCode (planned backend — PoC validated)
+### 7.2 OpenCode (implemented — v2 adapter, stages A–D)
+
+**Implemented (2026-11-14):** `harness/packages/opencode-bridge` carries the v2
+adapter in four committed stages — `0fa83e0` (A: generation-aware server layer,
+OpenCode 1.x/2.x), `a38ae8c` (B: dynamic 2.x model discovery), `7342773` (C: 2.x
+turn + SSE stream path with mid-stream interrupt), `c28c5e0` (D: attach-first
+server — adopts a registered running service via the `serviceRegistration` hook,
+else spawns a private one — plus the 2.x session surface: cursor-paged listing,
+create, streaming turn, delete, and agent rows where 2.2.6 carries the executable
+key as `id` beside display `name`). All 65 stage tests pass; live E2E evidence:
+`poc/opencode/e2e-stage-d.json` (sanitized). Test-isolation rule: unit-test
+bridges stub `serviceRegistration = () => null` (20 sites across 16 files) so no
+test can adopt the host's real running service. Unmeasured so far: v2 listing
+default archived behavior, `/api/mcp` row shape, `/api/config` merge order, v2
+steer timing. OpenCode/MiMo remain optional backends alongside the other cores.
 
 Investigation + PoC report: `OpenCode-Integration.md`. Verified facts that matter for
 integration (full detail + PoC run results in that file's appendix):
@@ -575,10 +604,11 @@ integration (full detail + PoC run results in that file's appendix):
   until location plugins activate; session APIs respond immediately. `poc.mjs` retries
   bounded (20 s).
 
-**Existing harness seam:** `harness/packages/opencode-bridge/` already speaks to
-`opencode serve` over loopback HTTP + basic auth + SSE with zero deps — the app-side
-OpenCode integration should extend this bridge pattern rather than invent a new
-transport.
+**Harness seam (now the implementation):** `harness/packages/opencode-bridge/`
+speaks to `opencode serve` over loopback HTTP + basic auth + SSE with zero deps and
+serves the app's Codex app-server surface; the v2 adapter above is the current
+implementation. OpenCode stays one optional backend among nine — never the only
+provider.
 
 ### 7.3 Other integrations
 
@@ -605,7 +635,8 @@ don't implement checklist items that add no user value.
 - Acceptance: REVERSE.md committed; PoC artifacts isolated under `poc/` and
   committed; docs (Difference/features/OpenCode-Integration) updated in the same
   change; no app-code changes.
-- **Status: in progress** (PoC final run pending; then this file + docs committed).
+- **Status: complete** (REVERSE.md committed r1→r2; PoC + adapter evidence under
+  `poc/` and `harness/`; docs reconciled).
 
 ### Phase 1 — OpenCode service integration
 - Modules: `app/electron/core-registry.mjs` (+ `cores/*.mjs` descriptor),
@@ -622,6 +653,10 @@ don't implement checklist items that add no user value.
 - Acceptance: app can start/stop a private OpenCode service with zero changes to the
   user's global OpenCode state (hash-verified); tests: service lifecycle test +
   isolation test (NEW, in `harness/tests/`).
+- **Status: implemented via stages A/D** (`0fa83e0`, `c28c5e0`) — attach-first
+  (adopt the registered running service) with private spawn fallback; isolation
+  hash-verified in the PoC; the in-app service-lifecycle E2E awaits the
+  environment bring-up.
 
 ### Phase 2 — Dynamic provider & model discovery
 - Modules: `opencode-bridge`, core descriptor `model/list` projection.
@@ -631,6 +666,7 @@ don't implement checklist items that add no user value.
   eligibility/quotas are provider-side (never assume "free" beyond metadata).
 - Acceptance: a renamed/added/removed model appears/disappears without app changes
   (test: fixture-driven catalog change test).
+- **Status: done — stage B** (`a38ae8c`), 2.x reshape included (`providersFromV2`).
 
 ### Phase 3 — Chat & streaming
 - Modules: `opencode-bridge` (SSE consumer → core notifications), app unchanged.
@@ -642,6 +678,7 @@ don't implement checklist items that add no user value.
   connect: `server.info().version` must match supported range).
 - Acceptance: streaming text renders in the existing transcript; cancelling one
   conversation never touches another (tests: streaming, cancel-isolation, dual-session).
+- **Status: done — stage C** (`7342773`); mid-stream interrupt covered by the E2E.
 
 ### Phase 4 — UI integration (existing selector/chat only)
 - Modules: `model-settings.cjs` UI path, core descriptor lists; **no UI redesign**.
@@ -650,6 +687,9 @@ don't implement checklist items that add no user value.
 - Dependencies: Phase 3. Preserve §6 design rules (reuse `--cds-*` tokens, icons).
 - Acceptance: picker + streaming + cancel verified via one `*-ui-test.mjs` Electron
   suite; visual diff against reference screenshots.
+- **Status: partial** — OpenCode/MiMo are registered cores with descriptors and
+  model/list projection; the in-app picker/stream E2E awaits the environment
+  bring-up (`npm install`).
 
 ### Phase 5 — Reliability & compatibility
 - Modules: harness tests, app tests.
@@ -657,6 +697,8 @@ don't implement checklist items that add no user value.
   event handling, abandoned-stream cleanup, memory checks, bundle-budget guards.
 - Acceptance: `npm test` green in `app/` + `harness/`; new suites for every failure
   mode listed in SPEC §14.
+- **Status: blocked on environment** — `npm install` in `app/` + `harness/` first
+  (§10.2); then establish the real app-suite baseline and work failures down.
 
 ### Phase 6 — Reconstruction improvements
 - Modules: per `Difference.md` priorities.
@@ -665,6 +707,9 @@ don't implement checklist items that add no user value.
   `reference/` restoration for in-repo builds).
 - Acceptance: each gap closed has its SPEC test; visual changes screenshot-diffed
   against the original.
+- **Status: pending** — now also includes porting the 7 unmerged upstream
+  reliability fixes (AUDIT.md §3) and the Windows packaging fix (`ditto` → native
+  zip step, icon pipeline, AUDIT.md §6 P3).
 
 **Test requirements across all phases** (SPEC §14): unit + discovery + integration +
 streaming + cancellation + multi-conversation + IPC + UI regression + startup +
@@ -693,19 +738,35 @@ Priority order when adding anything: **(1)** reuse an existing implementation,
 
 ## 10. Known limitations & open risks
 
-1. **`reference/` absent** → `prepare:ui` / `vite build` cannot run in-repo (§6.6).
-   Any UI-affecting change currently cannot be *built* locally, only tested
-   (713 suites run without it).
-2. **macOS-only computer use** (`native/computer-use/`); Windows packaging skips it.
+1. **`reference/` absent** → `prepare:ui` / `vite build` cannot run in-repo (§6.6),
+   and **164 app test files fail with ENOENT** (not skipped) without it. UI-affecting
+   changes can be neither built nor parity-tested locally until it is restored from
+   the original 2.42304.0 install snapshot.
+2. **`node_modules` absent in `app/` and `harness/`** → 193 app test files and
+   29/90 harness test files crash at import; the DeepSeek builtin core cannot
+   start. `npm install` in both is the documented build step and the audit's first
+   roadmap action (AUDIT.md §6 P0).
+3. **Packaged build is stale**: shipped `OpenClaude Desktop-win32-x64/` is v0.2.187
+   — it predates the v0.4.0 sync, the windows-beta sync, and the OpenCode v2
+   adapter.
+4. **`package:win` is not Windows-native**: `scripts/package-win.mjs` ends in a
+   macOS-only `ditto` call (L125) and requires `build/icon.iconset`, which does
+   not exist in-repo; the shipped build was produced on the author's Mac.
+5. **macOS-only computer use** (`native/computer-use/`); Windows packaging skips it.
    Win32 driver is the Part-3 plan (features.md).
-3. Harness "113 suites" claim was wrong — correct numbers are 86/101 (§4.8);
-   SPEC.md's §0 table still says 113 and should be corrected in a targeted edit.
-4. `@phosphor-icons/react` dead dependency (§2).
-5. OpenCode managed port 28894 is fixed for *shared* services — app-owned instances
+6. **No auto-updater** (verified: zero `autoUpdater`/`electron-updater` references
+   in `electron/`; Settings ships "Check for updates" copy with nothing behind it).
+7. Test-count drift: harness is now **90** npm-test suites (+14 smokes = 105 files);
+   SPEC.md §0's 86/101 and 40-generators figures are stale (targeted edits pending).
+8. **Upstream divergence**: `ui-next`/`feat/windows` are content-identical to our
+   tree (nothing to port); `ui-v3` is upstream's unmerged next-gen UI (3.6556.2);
+   `claude/dazzling-ritchie-00f3le` carries **7 unmerged reliability fixes** (~870
+   insertions on our side, tests included) — prime port candidate (AUDIT.md §3).
+9. OpenCode managed port 28894 is fixed for *shared* services — app-owned instances
    must pass explicit `--port` (§7.2).
-6. Packaging requires the platform-specific harness swap (`npm ci --os --cpu`) —
+10. Packaging requires the platform-specific harness swap (`npm ci --os --cpu`) —
    builds are not trivially cross-platform.
-7. Node ≥22.19 enforced at runtime only (no `engines` field) — dev machines on
+11. Node ≥22.19 enforced at runtime only (no `engines` field) — dev machines on
    older Node fail late.
 
 ---
@@ -725,8 +786,10 @@ structured and navigable; reference exact paths instead of pasting whole files.
 | Rev | Date | Change | Author context |
 |---|---|---|---|
 | r1 | 2026-11-13 | Initial baseline: full architecture map (§1–§4), feature status (§5), design language (§6), integrations incl. OpenCode PoC findings (§7), roadmap (§8), limitations (§10). Corrections applied: harness test counts 86/101 (not 113); `reference/` absence documented; `@phosphor-icons/react` flagged dead. | Phase 0 of the universal-harness conversion (user-approved task: OpenCode PoC + REVERSE.md) |
+| r2 | 2026-11-14 | Audit refresh (full evidence in `AUDIT.md`): OpenCode v2 adapter stages A–D flip planned→implemented (§5, §7.2, §8) with commit refs; counts corrected (harness 90 npm-test suites/105 files, 48 extract generators, 78 ui-test scripts, `main.cjs` 4698); `reference/` blast radius corrected — 164 app test files fail ENOENT without it, not skipped (§6.6); `node_modules` absence documented as the top blocker (§6.6, §10.2); packaged-build staleness, `package:win` `ditto` blocker, no-updater, and upstream divergence incl. 7 unmerged reliability fixes recorded (§10); roadmap statuses updated (§8). | Audit task (user-approved; no app code changed) |
 
-*Next revision triggers (expected):* Phase 1 merge (OpenCode service lifecycle) →
-§7.2 architecture section moves from "planned" to "implemented" with file paths;
-Phase 2–3 merge → §5 table rows flip to ✔; `reference/` restoration → §6.6/§10.1
-resolved; computer-use Win32 driver → §5/§10.2.
+*Next revision triggers (expected):* environment bring-up (`npm install`,
+`reference/` restoration) → §6.6/§10.1–2 resolved and real app-suite baselines
+recorded; the 7 upstream fixes ported → noted here with the port commit;
+provider-layer N1/N7 work → §5 free-tier/local-model rows flip to ✔;
+computer-use Win32 driver → §5/§10.5.
