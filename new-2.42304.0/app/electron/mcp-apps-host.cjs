@@ -41,8 +41,9 @@
 // shared-28 getModelContextStates(sessionId) goes out with each send (c6b8adeaf: `f.length>0 … ? f : void 0` as
 // LocalSessions sendMessage's toolStates) and CFJssAFf noteAcceptedSend keeps it as the session's widgetToolStates
 // (`r&&"toolStates"in r&&(e.widgetToolStates=r.toolStates)`). widgetContextHint is B5tintml Wx (export "aa", appended
-// to the sent text as <widget_context_hint>) and readWidgetContext is BPh06o4s r (ccd_session read_widget_context);
-// both are kept here for the core send path and the app tools server, which are not wired yet (report R4i-mcp-MC1).
+// to the sent text as <widget_context_hint>) and readWidgetContext is BPh06o4s r (ccd_session read_widget_context).
+// Both are wired: the hint goes into the text of the next turn/start (main.cjs hintWidgetContext) and the model reads
+// a widget's state with the read_widget_context app tool (agent-tools/widget-context.mjs).
 const { createVisualizeServer, WIDGET_RESOURCE_URI, IMAGINE_SERVER_NAME } = require("./visualize-adapters.cjs");
 const { SCHEME: SANDBOX_SCHEME, sandboxHash, sandboxProxyUrl } = require("./mcp-app-sandbox.cjs");
 
@@ -367,6 +368,22 @@ function createMcpAppsHost({ client, session, visualizeEnabled = () => true, cor
   const widgetToolStates = (sessionId) => toolStates.get(sessionId) ?? [];
   const widgetContextHint = (sessionId, text, toolName = `mcp__${ownName()}__${READ_WIDGET_CONTEXT}`) => widgetContextHintFor(toolStates.get(sessionId), text, toolName);
   const readWidgetContext = (sessionId, toolName) => readWidgetContextFrom(typeof toolName === "string" ? toolName : "", widgetToolStates(sessionId));
+  /**
+   * The message the core receives, with the widget hint (B5tintml Wx) in the text: the widgets that shared their
+   * state with the model are named, so the model can read a widget's current state with the read_widget_context
+   * tool instead of guessing. The input is what the renderer sends: a string, or the parts of a message (the first
+   * text part carries the user's words; the hint goes at its end, so the mention ranges before it stay valid).
+   */
+  function hintWidgetContext(sessionId, input) {
+    const hint = (text) => widgetContextHint(sessionId, text);
+    if (typeof input === "string") return hint(input);
+    if (!Array.isArray(input)) return input;
+    const index = input.findIndex((part) => part && part.type === "text" && typeof part.text === "string");
+    if (index < 0) return input;
+    const parts = input.slice();
+    parts[index] = { ...parts[index], text: hint(parts[index].text) };
+    return parts;
+  }
 
   async function call(action, p) {
     const params = isRecord(p) ? p : {};
@@ -381,7 +398,7 @@ function createMcpAppsHost({ client, session, visualizeEnabled = () => true, cor
     }
   }
 
-  return { call, servers, readResource, listResources, callTool, sandboxOrigin, widgetToolStates, widgetContextHint, readWidgetContext,
+  return { call, servers, readResource, listResources, callTool, sandboxOrigin, widgetToolStates, widgetContextHint, readWidgetContext, hintWidgetContext,
     forget: (sessionId) => { cache.delete(sessionId); toolStates.delete(sessionId); } };
 }
 

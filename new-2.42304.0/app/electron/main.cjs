@@ -828,6 +828,10 @@ const agentTools = createAgentToolsHost({
 // The terminal tools (agent-tools/terminal.mjs) use the terminal pane's service (terminal-service.cjs, created below;
 // the factory runs per call, after it exists).
 agentTools.provide("terminals", () => terminalService);
+// The widgets' model context (R4i-mcp MC1): read_widget_context (agent-tools/widget-context.mjs) reads what an MCP App
+// widget shared with the model when the user last sent a message. The states are the host's (mcp-apps-host.cjs), the
+// same ones the next message's <widget_context_hint> names.
+agentTools.provide("widgetContext", (session) => ({ read: (toolName) => mcpAppsHost.readWidgetContext(session?.id ?? "", toolName) }));
 // The Workflow tool (agent-tools/workflow.mjs) launches through workflow-tool-service.cjs for the calling session.
 agentTools.provide("workflows", (session, ctx) => ({ launch: (args) => {
   if (!workflowToolService) throw new Error("Dynamic workflows aren’t ready yet.");
@@ -3109,6 +3113,10 @@ app.whenReady().then(async () => {
           config.stats[params.threadId].model = params.model;
         }
         instructionsService.decorate(p.method, params);
+        // R4i-mcp MC1: the widgets that shared their state with the model are named in the message the core receives
+        // (<widget_context_hint>, B5tintml Wx), so the model can read a widget's current state with the
+        // read_widget_context tool instead of guessing. Nothing is added when no widget shared anything.
+        if (p.method === "turn/start" && typeof params.threadId === "string") params.input = mcpAppsHost.hintWidgetContext(params.threadId, params.input);
         // Approvals go to the user, except Codex's auto-review ('Approve for me', the renderer's Auto on a core that
         // has it): kept only where this connection reported the feature and approvals can happen at all.
         if (["thread/start", "thread/resume", "turn/start"].includes(p.method)) {

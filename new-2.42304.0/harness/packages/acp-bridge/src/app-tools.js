@@ -45,6 +45,8 @@ export const APP_TOOL_NAMES = Object.freeze([
   // already has navigate / read_page / find on this server).
   'chrome_tabs_context_mcp', 'chrome_tabs_create_mcp', 'chrome_navigate', 'chrome_read_page', 'chrome_find', 'chrome_form_input',
   'chrome_computer', 'chrome_javascript_tool', 'chrome_browser_batch',
+  // agent-tools/widget-context.mjs: what an MCP App widget shared with the model (R4i-mcp MC1).
+  'read_widget_context',
 ])
 
 /** {name, command, args, env, instructions} (env holds the socket and token; instructions text or null) or null. */
