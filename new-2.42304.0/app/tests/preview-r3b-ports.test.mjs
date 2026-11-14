@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { processWorld } from './fixtures/preview-r3b-world.mjs';
-import { applyPreviewUserAgent, createPreviewPortHost, hostProcessInfo, parseLsofListeners, portEntry, processLineage } from '../electron/r3b-preview-host.mjs';
+import { applyPreviewUserAgent, createPreviewPortHost, hostProcessInfo, parseLsofListeners, parseNetstatListeners, parseProcessTable, portEntry, processLineage, windowsLineage } from '../electron/r3b-preview-host.mjs';
 import { isClaudeHost, previewRequestUserAgent, previewUserAgents } from '../electron/generated/r3b-preview-user-agent.mjs';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('../electron/generated/r3b-preview-manifest.json', import.meta.url), 'utf8'));
@@ -199,7 +199,39 @@ test('lsof and ps answer the native listener and lineage calls', async () => {
   await info.listTcpListeners();
   assert.deepEqual(await info.getProcessLineage([501]), [{ pid: 501, pgid: 400, ancestors: [400, 1] }]);
   assert.deepEqual(calls, ['/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN -F pctn', '/bin/ps -A -o pid=,ppid=,pgid='], 'one listener read per second');
-  assert.equal(hostProcessInfo({ platform: 'win32' }), null);
+});
+
+test('Windows answers the same two questions: netstat for the listeners, PowerShell for the lineage', async () => {
+  const netstat = [
+    '  TCP    127.0.0.1:5173    0.0.0.0:0    LISTENING    4321',
+    '  TCP    [::]:5173         [::]:0        LISTENING    4321',
+    '  TCP    0.0.0.0:135      0.0.0.0:0    LISTENING    900',
+    '  TCP    127.0.0.1:5173    127.0.0.1:60000    ESTABLISHED    4321',
+    '  UDP    0.0.0.0:5353     *:*           *          1200',
+  ].join('\r\n');
+  assert.deepEqual(parseNetstatListeners(netstat), [
+    { localPort: 5173, localAddr: '127.0.0.1', pid: 4321, processName: '' },
+    { localPort: 5173, localAddr: '::', pid: 4321, processName: '' },
+    { localPort: 135, localAddr: '0.0.0.0', pid: 900, processName: '' },
+  ], 'only the listening TCP rows, with the bare IPv6 address');
+  const csv = ['"ProcessId","ParentProcessId","Name"', '"4","0","System"', '"4321","4000","node.exe"', '"4000","900","cmd.exe"', '"900","4","explorer.exe"'].join('\r\n');
+  const table = parseProcessTable(csv);
+  assert.equal(table.get(4321).ppid, 4000);
+  assert.equal(table.get(4321).name, 'node.exe');
+  assert.deepEqual(windowsLineage(table, [4321, 900, 7]), [
+    { pid: 4321, pgid: null, ancestors: [4000, 900, 4] },
+    { pid: 900, pgid: null, ancestors: [4] },
+  ], 'the parents\u2019 chain, and a pid the table does not know is left out');
+  // The two calls the policy makes, answered the Windows way.
+  const calls = [];
+  const info = hostProcessInfo({ platform: 'win32', shell: 'powershell.exe', run: async (file, args) => {
+    calls.push([file, ...args].join(' '));
+    return file === 'netstat' ? netstat : csv;
+  } });
+  const listeners = await info.listTcpListeners();  assert.deepEqual(listeners.filter((row) => row.localPort === 5173).map((row) => row.processName), ['node.exe', 'node.exe'],
+    'the listener carries the name of the process that holds it');
+  assert.deepEqual(await info.getProcessLineage([4321]), [{ pid: 4321, pgid: null, ancestors: [4000, 900, 4] }]);
+  assert.ok(calls.some((call) => call.startsWith('netstat -ano -p TCP')), 'the listeners come from netstat');
 });
 
 test('preview-12: sites see standard browser tokens, Claude hosts the app\'s agent without Electron (ydi / bdi / uai)', () => {
