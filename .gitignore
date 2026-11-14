@@ -4,3 +4,4 @@ releases/
 *.log
 OpenClaude Desktop-win32-x64/
 *.chunk.*
+quota-check.json
