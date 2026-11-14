@@ -5,7 +5,7 @@
 harness** that runs on the user's free-tier API keys, with the locally installed
 **OpenCode** as an additional zero-key provider backend.
 
-**Last updated:** 2026-11-14 · **Revision:** r2 (audit refresh) · **Revision history:** §11
+**Last updated:** 2026-11-14 · **Revision:** r5 (P2 provider layer) · **Revision history:** §11
 
 This file is the project's **technical source of truth**. It records how the codebase
 actually works — entry points, IPC surface, state, persistence, design tokens, assets,
@@ -393,6 +393,12 @@ applied to all three and kept byte-identical.
 > missing `reference/`/`vendor/` inputs (310), the Windows `URL.pathname` test
 > bug (232), symlink `EPERM` + CRLF assertions (100), and 278 assorted
 > assertions/errors. Full breakdown in AUDIT.md §5.3.
+>
+> **After P2 (`8d8f226`, targeted only):** provider suites 34 tests / 32 pass;
+> the 2 failures are the pre-existing Windows classes (Codex catalog TOML path,
+> `main.cjs` CRLF source regex). Related cross suites 33 / 31 / 1 (pre-existing
+> path separators) / 1 skipped. `npx vite build` exits 0. The full suite was not
+> rerun, so the P0 counts above remain the measured baseline.
 
 Key e2e evidence: `codex-thread-lifecycle.test.mjs` runs the real Harness core
 against a scripted Anthropic-Messages loopback model (no key, no network, private
@@ -428,9 +434,9 @@ this table is the implementation-verified index.
 | Watch/record | screen observation | ◐/✔ | `watch-record:*` (5 actions), event `watch-record-complete` |
 | File previews | secure custom-scheme rendering | ✔ | `file-preview` protocol + `preview-*` (49 actions, `preview-service.cjs`) |
 | Provider/model settings UI | per-core | ✔ | `model-settings.cjs`, `customize-store` |
-| Local models (Ollama / LM Studio) | not in original | ◐ detection only | `prefs/codex-provider.mjs` probes LM Studio :1234 / Ollama :11434 keyless (`CODEX_LOCAL_SERVERS`); first-class adapter still **Part 1 via the pi-ai row / universal core** (features.md) |
+| Local models (Ollama / LM Studio) | not in original | ✔ **presets + keyless overlay (P2, `8d8f226`)** | `provider-presets.mjs` rows `http://127.0.0.1:11434/v1` / `:1234/v1`; `isLocalEndpoint` (shared with `codexLocalEndpoint`) decides keyless server-side; `providerOverlayRow` omits `apiKeyEnv` and adds an inert auth header when no key is stored |
 | OpenCode as provider backend | not in original | ✔ **implemented (v2 adapter)** | stages A–D (`0fa83e0`, `a38ae8c`, `7342773`, `c28c5e0`): generation-aware server layer, dynamic 2.x discovery, 2.x turn+stream, attach-first server + 2.x session surface; live E2E `poc/opencode/e2e-stage-d.json`; details §7.2 |
-| Free-tier keys | not in original | ◐ bridge-side encoding exists | opencode-bridge handles free tiers (`flavor.js` `freeProviders`, `models.js` providerRank, 429 retry-after; Kimi "free tier ended" hint); the N7 vendor preset **registry** (OpenRouter/Gemini/Groq/GitHub Models/Mistral/Cerebras rows) is still missing (features.md) |
+| Free-tier keys | not in original | ✔ **preset rows (P2, `8d8f226`)** | `provider-presets.mjs` ships Groq / Cerebras / Mistral with verified endpoints/models next to Anthropic/OpenAI/Gemini/OpenRouter; OpenRouter notes `:free` ids. GitHub Models retired 2026-07-30 and is not listed. opencode-bridge keeps its own free-tier handling (`flavor.js` `freeProviders`, `models.js` providerRank, 429 retry-after). Live free-key streaming proof still pending (AUDIT.md §6 P2) |
 
 **Deliberate deviations (not gaps):** branding stays "OpenClaude Desktop"; old-UI
 tree (`old-2.31226.0/`) deleted; engine is universal (model-agnostic cores) instead of
@@ -751,10 +757,12 @@ don't implement checklist items that add no user value.
   `reference/` restoration for in-repo builds).
 - Acceptance: each gap closed has its SPEC test; visual changes screenshot-diffed
   against the original.
-- **Status: pending** — the Windows `vite.config.js` separator fix (`3aa207b`)
-  and the 7 upstream reliability ports (`bcfa34d`…`e5c58e7`) are done. Remaining:
+- **Status: partially done** — the Windows `vite.config.js` separator fix
+  (`3aa207b`), the 7 upstream reliability ports (`bcfa34d`…`e5c58e7`) and the P2
+  provider questions (presets + keyless rows, `8d8f226`) are done. Remaining:
   the Windows packaging fix (`ditto` → native zip step, icon pipeline, AUDIT.md
-  §6 P3) and the provider/preset work (P2).
+  §6 P3), a live free-key streaming proof (AUDIT.md §6 P2), and the deeper
+  provider work (N1/N9/N10/N11).
 
 **Test requirements across all phases** (SPEC §14): unit + discovery + integration +
 streaming + cancellation + multi-conversation + IPC + UI regression + startup +
@@ -860,9 +868,10 @@ structured and navigable; reference exact paths instead of pasting whole files.
 | r2 | 2026-11-14 | Audit refresh (full evidence in `AUDIT.md`): OpenCode v2 adapter stages A–D flip planned→implemented (§5, §7.2, §8) with commit refs; counts corrected (harness 90 npm-test suites/105 files, 48 extract generators, 80 ui-test scripts, `main.cjs` 4698); `reference/` blast radius corrected — 164 app test files fail ENOENT without it, not skipped (§6.6); `node_modules` absence documented as the top blocker (§6.6, §10.2); packaged-build staleness, `package:win` `ditto` blocker, no-updater, and upstream divergence incl. 7 unmerged reliability fixes recorded (§10); roadmap statuses updated (§8). | Audit task (user-approved; no app code changed) |
 | r3 | 2026-11-14 | P0 measured baselines and Windows findings: harness 847/771/70/6; app **5,963/4,978/908/13/64** across 714 files (62.9 min, exit 1), classes — missing `reference/`/`vendor/` inputs 310, `URL.pathname` test bug 232 (173 Vite + 15 timeouts + 44 `spawn EFTYPE`), symlink `EPERM` + CRLF 100, remaining 278. `reference/` impact corrected to **308 tests** (291 test-level + 17 file-level import crashes) plus 2 vendor-fixture files. Windows `vite.config.js` separator bug diagnosed; a temporary normalized config built a complete `dist/` and the app launched. | P0 completion (user-approved docs update) |
 | r4 | 2026-11-14 | P1 complete: Windows Vite worker-graph separator fix (`3aa207b`) with regression test, build exit 0; all 7 `claude/dazzling-ritchie-00f3le` reliability fixes ported to `main` (`bcfa34d`, `da0c92f`, `b44d4ca`, `b5c14dc`, `7d9232f`, `9e5c7b8`, `e5c58e7`), mapping and targeted test evidence in AUDIT.md §3/§6. §1.7, §8 Phase 5/6 and §10 items 3/9 updated. | P1 completion (user-approved task) |
+| r5 | 2026-11-14 | P2 provider layer (`8d8f226`): Groq/Cerebras/Mistral presets and keyless Ollama/LM Studio rows; `isLocalEndpoint` unified as the loopback rule; `providerOverlayRow` takes the key map and emits an inert auth header instead of `apiKeyEnv` for a keyless route; `provider-save`/probes enforce the key rule server-side; renderer copy and zh-CN strings updated. GitHub Models documented as retired (2026-07-30), not added. §4.8 targeted evidence, §5 local-model/free-tier rows, §8 Phase 6 and AUDIT.md §6 P2 updated. Live free-key streaming proof still pending. | P2 implementation (user-approved task) |
 
 *Next revision triggers (expected):* environment bring-up (`npm install`,
 `reference/` restoration) → §6.6/§10.1–2 resolved and real app-suite baselines
-recorded; the 7 upstream fixes ported → noted here with the port commit;
-provider-layer N1/N7 work → §5 free-tier/local-model rows flip to ✔;
+recorded; P2 live free-key proof → the §5 free-tier row notes verified streaming;
+provider-layer N1/N9–N11 work → shared registry/fallback/pricing recorded;
 computer-use Win32 driver → §5/§10.5.

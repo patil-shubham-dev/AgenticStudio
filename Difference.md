@@ -18,12 +18,12 @@ the part worth improving rather than deleting.
 | Spec item | Status today | Where it would go |
 |---|---|---|
 | **N1 Provider registry** | Not built. Only per-core catalogs exist: `codex-app-server/src/models.js` (over dsh `listProviders`), `opencode-bridge/src/models.js` (`GET /config/providers`), ACP throwaway-session probing | `harness/packages/universal-core/` |
-| **N2 OpenAI-compatible adapter** | Dormant: `@deepseek-ai/dsh-llm-pi-ai` is in package-lock and dsh-base ships a disabled `llm-pi-ai` profile row (`{api: 'openai-completions'\|'openai-responses'\|'anthropic-messages', baseURL, apiKeyEnv, models}`) — the seam exists, the feature doesn't | enable + extend the row, or fresh adapter |
-| **N3 Anthropic Messages adapter** | Partial: `dsh-llm-deepseek` already speaks Anthropic Messages (baseURL `api.deepseek.com/anthropic`) — a generic Anthropic adapter is a config row away | Part 1 |
-| **N4 Gemini native adapter** | Missing. Gemini today = Gemini CLI via ACP bridge (OAuth or saved key), not the free-tier API | Part 1 |
-| **N5 Local engine adapter** (Ollama/LM Studio) | Missing everywhere | Part 1 |
+| **N2 OpenAI-compatible adapter** | Enabled for the DeepSeek core (P2, `8d8f226`): the dormant `llm-pi-ai` row is written through the managed overlay for every custom provider (`{api: 'openai-completions'\|'openai-responses'\|'anthropic-messages', baseURL, apiKeyEnv\|inert headers, models}`); preset rows cover Groq/Cerebras/Mistral/OpenRouter/Gemini/Anthropic/OpenAI plus local servers | extend adapter coverage to the other cores |
+| **N3 Anthropic Messages adapter** | Partial: `dsh-llm-deepseek` already speaks Anthropic Messages (baseURL `api.deepseek.com/anthropic`) — a generic Anthropic adapter is a config row away; custom providers can select `anthropic-messages` today | Part 1 |
+| **N4 Gemini native adapter** | Missing. Gemini today = Gemini CLI via ACP bridge (OAuth or saved key), not the free-tier API; the P2 preset reaches the Gemini OpenAI-compatible endpoint instead | Part 1 |
+| **N5 Local engine adapter** (Ollama/LM Studio) | **Shipped (P2)**: keyless first-class presets on `http://127.0.0.1:11434/v1` / `:1234/v1` through the `llm-pi-ai` row; `isLocalEndpoint` decides keyless server-side; a dedicated local core is not needed for the Chat Completions path | Part 1 |
 | **N6 Capability detection/degradation** | Partial: image-input is a per-route catalog flag; no systematic capability→UI-hiding layer | Part 1 |
-| **N7 Free-key presets** | Missing. Nothing encodes "free tier" anywhere | Part 1 + `features.md` |
+| **N7 Free-key presets** | **Shipped (P2, `8d8f226`)**: Groq/Cerebras/Mistral rows with verified endpoints/models, OpenRouter `:free` note, keyless local rows; GitHub Models retired 2026-07-30 and deliberately absent. Live free-key streaming proof still pending | Part 1 + `features.md` |
 | **N8 Key store** | Partial: `provider-keys.bin` (Electron safeStorage) + `CODE_DESKTOP_PROVIDER_KEY_<ROUTE>` env exist; but bridges also write plain config files (e.g. Gemini saved key as 0600 file — meaningless on Windows) | Part 1 |
 | **N9 Fallback chains** | Missing — one model per session; a rate-limit fails the turn | Part 1 |
 | **N10 Provider-aware retry mapping** | Partial: `dsh-llm-retry` exists with stable failure codes, but only DeepSeek routes are wired to it | Part 1 |
@@ -109,12 +109,14 @@ Ranked; each is small, concrete, and preserves the §1 invariants.
 
 ## 5. Decisions — ANSWERED by the user (2026-11-13)
 
-1. **Free keys held:** OpenRouter, Google Gemini, Groq, GitHub Models, Mistral La
-   Plateforme, Cerebras/SambaNova → these are the N7 presets that ship wired. Plus a
-   **new requirement:** integrate the locally installed **OpenCode (v2.2.6) as a
-   model/provider backend** — investigated, see `OpenCode-Integration.md`.
-2. **Local models in v1:** Yes — Ollama/LM Studio ship in Part 1 via the
-   OpenAI-compatible adapter path.
+1. **Free keys held:** OpenRouter, Google Gemini, Groq, Mistral La Plateforme,
+   Cerebras/SambaNova → these are the N7 presets (P2 shipped Groq/Cerebras/Mistral
+   plus the existing OpenRouter/Gemini rows; GitHub Models was retired on
+   2026-07-30 and is not wired). Plus a **new requirement:** integrate the locally
+   installed **OpenCode (v2.2.6) as a model/provider backend** — investigated, see
+   `OpenCode-Integration.md`.
+2. **Local models in v1:** Yes — Ollama/LM Studio shipped (P2) as keyless
+   first-class presets through the OpenAI-compatible adapter path.
 3. **Branding:** Keep **"OpenClaude Desktop"**.
 4. **Windows computer use:** Build a Win32 driver in Part 3 (not just a "macOS only" row).
 5. **`old-2.31226.0/`:** Commit the deletion → done, `0dee8b0`.

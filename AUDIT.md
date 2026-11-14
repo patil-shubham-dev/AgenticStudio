@@ -373,22 +373,44 @@ mission (free keys); P1 is pre-validated upstream work worth taking early.
    full app suite was not rerun**, so P1's "no regressions" bar is covered by
    targeted tests, not a full baseline re-measurement.
 
-### P2 — Universal provider layer (the free-keys mission)
+### P2 — Universal provider layer (the free-keys mission) — ◐ presets and keyless rows landed (`8d8f226`); live key proof pending
 
-4. **Enable free-key custom providers via the existing seam first** (config, not
-   code): `prefs/provider-presets.mjs` already carries Anthropic/OpenAI/Gemini/
-   OpenRouter presets targeting the dormant `llm-pi-ai` row; keys flow through
-   `provider-keys.bin` + `CODE_DESKTOP_PROVIDER_KEY_<route>`. Acceptance: one
-   free OpenAI-compatible key streams a turn end-to-end in-app.
-5. **N7 preset registry**: add the free-tier vendor rows (OpenRouter, Gemini API
-   key tier, Groq, GitHub Models, Cerebras, Mistral) as first-class preset rows.
-6. **Ollama / LM Studio first-class rows** (keyless; detection already probes
-   :1234/:11434) — features.md Part 1 commitment.
-7. **N8 Windows key hygiene**: stop writing 0600-plaintext bridge key files
-   (0600 is meaningless on Windows) — route bridge keys through the app's
-   safeStorage store or document the risk honestly.
+4. ✅ **Free-key custom providers through the existing seam** (config + runtime,
+   `8d8f226`): `prefs/provider-presets.mjs` now carries Groq, Cerebras and
+   Mistral alongside the existing Anthropic/OpenAI/Gemini/OpenRouter presets,
+   all targeting the dormant `llm-pi-ai` row; keys flow through
+   `provider-keys.bin` + `CODE_DESKTOP_PROVIDER_KEY_<route>`. The acceptance
+   sentence — one free key streaming a turn end-to-end in-app — is **not yet
+   verified**: no live free-tier key has been supplied. The save, probe and
+   overlay paths are covered by tests; the remaining proof is one real turn.
+5. ✅ **N7 preset registry**: Groq, Cerebras and Mistral are first-class rows with
+   verified endpoints/models; OpenRouter's note calls out `:free` ids. **GitHub
+   Models is not added: it was retired on 2026-07-30**
+   (docs.github.com/en/github-models). No preset carries a committed key.
+6. ✅ **Ollama / LM Studio first-class rows, keyless**: presets use
+   `http://127.0.0.1:11434/v1` and `http://127.0.0.1:1234/v1`;
+   `isLocalEndpoint` is the single loopback rule (shared with the Codex
+   endpoint). A loopback provider saved without a key omits `apiKeyEnv` (a
+   named-but-missing credential is `MISSING_CREDENTIAL`) and carries an inert
+   auth header (`Bearer local`, or `x-api-key: local` for Anthropic Messages),
+   so the core's pi-ai clients still send. A remote provider without a key is
+   rejected server-side; the renderer never decides keylessness. Local model
+   lists stay empty and come from Fetch models.
+7. ◐ **N8 Windows key hygiene** (unchanged by P2): bridge key files are still
+   0600 plaintext where a bridge writes its own config; route them through
+   safeStorage or document the risk honestly.
 8. Later: N1 shared provider registry (`universal-core`), N9 fallback chains,
    N10 multi-provider retry mapping, N11 multi-provider pricing.
+
+P2 test evidence (2026-11-14, this machine): `provider-presets` +
+`model-settings-prefs` + `model-settings` = 34 tests / 32 pass / 2 fail, both
+pre-existing Windows classes (TOML-escaped Windows path in the Codex catalog
+case; CRLF-stripped source regex in the `main.cjs` hook case).
+`cross-r3`/`cross-r5`/`image-input-models`/`codex-provider-integration` = 33 /
+31 pass / 1 fail (pre-existing `\` vs `/` instruction-path class) / 1 skipped;
+`settings-shell-render` + `round4-app-src` = 19 / 16 / 3 (the 3 are unrelated
+round4 UI tests). `npx vite build` exits 0. The 63-min full app suite was not
+rerun.
 
 ### P3 — Windows completion
 
@@ -430,11 +452,11 @@ mission (free keys); P1 is pre-validated upstream work worth taking early.
 
 ## 7. First recommended improvement
 
-**P1 is complete** — Windows builds are green (`3aa207b`) and all 7 upstream
-reliability commits are ported (`bcfa34d`…`e5c58e7`). **Next: P2 (free-key
-provider layer)** through the existing `llm-pi-ai` seam: first prove one free
-OpenAI-compatible key streams a turn end-to-end, then add the first-class preset
-rows (OpenRouter, Gemini key tier, Groq, GitHub Models, Cerebras, Mistral) and
-the keyless Ollama / LM Studio rows. P3 (Windows completion) follows, starting
-with the measured classes from §5.3: `ERR_UNSUPPORTED_ESM_URL_SCHEME`,
-`listen EACCES`, symlink assumptions, and `package-win.mjs`.
+**P2 is implemented** (`8d8f226`) — free-tier presets (Groq, Cerebras, Mistral,
+OpenRouter, Gemini), keyless Ollama / LM Studio rows, and the server-side key
+rule are on `main` with tests (AUDIT.md §6 P2). **Remaining acceptance: one live
+free-tier key must stream a turn end-to-end in-app** — owner action: supply a
+free Groq / Cerebras / Mistral / OpenRouter / Gemini key. Then P3 (Windows
+completion) follows, starting with the measured classes from §5.3:
+`ERR_UNSUPPORTED_ESM_URL_SCHEME`, `listen EACCES`, symlink assumptions, and
+`package-win.mjs`.

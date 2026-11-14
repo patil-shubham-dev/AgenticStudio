@@ -33,7 +33,8 @@ or a local model.
    - OpenAI-compatible HTTP (covers most providers and self-hosted gateways)
    - Anthropic Messages protocol (for Claude-family models via key)
    - Gemini native protocol (free tier)
-   - Local engines (Ollama / llama.cpp / LM Studio) — no key, zero cost
+   - Local engines (Ollama / LM Studio) — no key, zero cost (shipped as
+     first-class keyless presets in P2)
    A provider = metadata (name, models, context window, image input, tool-call
    style, rate limits) + auth + endpoint. Adding one must not require app changes.
 2. **Capability detection.** Per model: context window, image input, reasoning/
@@ -62,13 +63,13 @@ configured key:
 | Provider | Access | Notes |
 |---|---|---|
 | OpenCode backend (local install) | No app-side key | **v2.2.6 service**; 43 gateway models incl. free ones (`*-free`); keys stay inside OpenCode — see `OpenCode-Integration.md` |
-| Ollama / LM Studio (local) | No key | Zero cost baseline; ships in Part 1 via the OpenAI-compatible adapter |
-| Google Gemini API | Free tier | Native protocol adapter; good tool calling |
-| Groq | Free tier | OpenAI-compatible; fast; rate-limited |
-| OpenRouter | Free tier on many models | OpenAI-compatible; one key, many models |
-| GitHub Models | Free tier (GH token) | OpenAI-compatible endpoint |
-| Mistral La Plateforme | Free tier | OpenAI-compatible |
-| Cerebras / SambaNova | Free tiers | OpenAI-compatible |
+| Ollama / LM Studio (local) | No key | **Shipped (P2)**: first-class keyless presets (`127.0.0.1:11434` / `:1234`), models via Fetch models |
+| Google Gemini API | Free tier | OpenAI-compatible preset (native protocol adapter still planned); good tool calling |
+| Groq | Free tier | **Shipped (P2)** OpenAI-compatible preset; fast; rate-limited |
+| OpenRouter | Free tier on many models | **Shipped**: OpenAI-compatible preset; one key, many models; `:free` ids noted |
+| GitHub Models | **Retired 2026-07-30** | Not added — the service was retired (docs.github.com/en/github-models) |
+| Mistral La Plateforme | Free tier | **Shipped (P2)** OpenAI-compatible preset |
+| Cerebras / SambaNova | Free tiers | Cerebras **shipped (P2)**; SambaNova not yet a preset |
 | DeepSeek | Pay per use (cheap) | Built-in harness already supports it |
 
 > Exact free-tier terms change; verify each provider's current free tier before
@@ -83,7 +84,9 @@ configured key:
 
 ## Decisions (answered 2026-11-13 — see `Difference.md` §5)
 
-1. Free keys held: OpenRouter, Gemini, Groq, GitHub Models, Mistral, Cerebras/SambaNova
-   — plus the **OpenCode v2.2.6 backend** as a zero-key provider source (`OpenCode-Integration.md`).
-2. Local models: Ollama/LM Studio ship in Part 1 via the OpenAI-compatible path.
+1. Free keys held: OpenRouter, Gemini, Groq, Mistral, Cerebras/SambaNova
+   (GitHub Models was retired on 2026-07-30, so its free tier is no longer a
+   target) — plus the **OpenCode v2.2.6 backend** as a zero-key provider source
+   (`OpenCode-Integration.md`).
+2. Local models: Ollama/LM Studio shipped (P2) as keyless presets via the OpenAI-compatible path.
 3. Branding: keep "OpenClaude Desktop".
