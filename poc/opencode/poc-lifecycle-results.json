@@ -1,0 +1,67 @@
+{
+  "startedAt": "2026-11-12T19:39:11.947Z",
+  "service": {
+    "url": "http://127.0.0.1:60275",
+    "port": 60275,
+    "mode": "private",
+    "privateRegistration": "C:\\Users\\SHUBHAM\\Desktop\\Claude-Desktop-Clone\\poc\\opencode\\xdg-state\\opencode\\service.json",
+    "version": "2.2.6",
+    "pid": 32900
+  },
+  "discovery": {
+    "providerIds": [
+      "opencode"
+    ],
+    "modelCount": 44,
+    "freeCount": 11
+  },
+  "agents": {
+    "list": [
+      "build",
+      "general",
+      "explore",
+      "compaction",
+      "title",
+      "summary",
+      "plan"
+    ],
+    "chatPresent": false
+  },
+  "sessionLifecycle": {
+    "created": "ses_e2eba71eaffeJctXUxqmRXhxrE",
+    "createdAgentField": null,
+    "eventsForSession": [],
+    "allObservedTypes": [
+      "project.updated",
+      "config.updated",
+      "mcp.status.changed",
+      "integration.updated",
+      "provider.updated",
+      "model.updated",
+      "agent.updated",
+      "command.updated",
+      "skill.updated",
+      "websearch.updated",
+      "reference.updated",
+      "plugin.updated",
+      "session.created",
+      "vcs.branch.updated",
+      "mcp.resources.changed",
+      "session.tool.failed",
+      "session.instructions.updated"
+    ],
+    "sessionCreatedSeen": true,
+    "removeEvents": [
+      "session.deleted"
+    ]
+  },
+  "usageLimits": "{\"workspace\":{\"id\":\"org_[redacted]\",\"name\":\"Personal\",\"usageURL\":\"https://opencode.ai/console/[redacted]/activity/overview\"},\"budgets\":[]}",
+  "cleanup": {
+    "service": "stopped"
+  },
+  "userRegistrationUnchangedFinal": {
+    "C:\\Users\\SHUBHAM\\.config\\opencode\\service.json": true,
+    "C:\\Users\\SHUBHAM\\.local\\state\\opencode\\service.json": true
+  },
+  "finishedAt": "2026-11-12T19:39:21.450Z"
+}

@@ -1,0 +1,59 @@
+{
+  "service": {
+    "url": "http://127.0.0.1:28894",
+    "version": "2.2.6",
+    "pid": 18272
+  },
+  "currentSession": null,
+  "lastAssistant": null,
+  "freeCatalog": [
+    "iceman-free",
+    "inkling-2-small-free",
+    "longcat-2.5-free",
+    "flint-40b-free",
+    "minimax-m3.1-flash-free",
+    "deepseek-v4.1-flash-free",
+    "nemotron-3.5-super-vl-free",
+    "beam-free",
+    "mimo-v2.6-flash-free",
+    "glm-5.3-flash-free",
+    "nemotron-3.5-lightning-free"
+  ],
+  "glmMetadata": {
+    "id": "glm-5.3-flash-free",
+    "cost": [
+      {
+        "input": 0,
+        "output": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    ],
+    "limit": {
+      "context": 200000,
+      "output": 32000
+    }
+  },
+  "pool": [
+    {
+      "id": "glm-5.3-flash-free",
+      "open": false,
+      "status": 429,
+      "retryAfterMs": 62980000
+    },
+    {
+      "id": "iceman-free",
+      "open": false,
+      "status": 429,
+      "retryAfterMs": 62980000
+    },
+    {
+      "id": "inkling-2-small-free",
+      "open": false,
+      "status": 429,
+      "retryAfterMs": 62980000
+    }
+  ]
+}

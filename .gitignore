@@ -1,69 +1,28 @@
 # Dependencies
 node_modules/
 
-# Build output
+# Build output and packaged artifacts
+releases/
 dist/
-out/
-release/
-build/*
-!build/installer-redesign.nsh
-!build/installer-hooks.nsh
-!build/entitlements.mac.plist
-!build/wix-template.xml
-!build/assets/
-!build/assets/header.bmp
-!build/assets/sidebar.bmp
+*.chunk.*
+AgenticOS-win32-x64/
+OpenClaude Desktop-win32-x64/
+quota-check.json
 
-# Stray build artifacts at root
-index-*.js
-
-# Environment & secrets
+# Secrets and local configuration — never commit these
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+provider-keys.bin
 
 # Logs
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
 
-# OS files
+# OS metadata
 .DS_Store
 Thumbs.db
-Desktop.ini
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# TypeScript
-*.tsbuildinfo
-
-# Heap snapshots (large memory dumps)
-*.heapsnapshot
-
-# Tauri (legacy)
-src-tauri/target/
-src-tauri/gen/schemas/
-
-# Monorepo package build output
-packages/*/dist/
-
-# Test fixture repos (large generated datasets)
-tests/fixtures/repos/
-
-# Benchmark generated data
-benchmarks/
-
-# Lavish output
-.lavish/
-
-# VibeCoder
-vibecoder/
-
-# Agent session summaries (internal, not for repo)
-ANCHORED_SUMMARY.md

@@ -1,0 +1,9 @@
+{
+  "name": "opencode-poc",
+  "private": true,
+  "type": "module",
+  "description": "Isolated proof of concept: OpenClaude Desktop -> local OpenCode v2 service (official @opencode/client). Not part of the application build.",
+  "dependencies": {
+    "@opencode/client": "2.2.7"
+  }
+}

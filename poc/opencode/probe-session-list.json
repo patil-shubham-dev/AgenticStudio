@@ -1,0 +1,170 @@
+﻿service http://127.0.0.1:28894 (registration: state)
+{
+  "route": "/api/info",
+  "status": 200,
+  "contentType": "application/json",
+  "xNextCursor": null,
+  "bodyKind": "object{version,pid,hostname,urls,paths,capabilities}",
+  "sample": {
+    "version": "2.2.6",
+    "pid": 18156,
+    "hostname": "LAPTOP-DNS4RTCR",
+    "urls": [
+      "http://127.0.0.1:28894"
+    ],
+    "paths": {
+      "tmp": "C:\\Users\\SHUBHAM\\AppData\\Local\\Temp\\opencode"
+    },
+    "capabilities": {
+      "persistentPty": true
+    }
+  }
+}
+{
+  "route": "/api/session",
+  "status": 200,
+  "contentType": "application/json",
+  "xNextCursor": null,
+  "bodyKind": "object{data,cursor}",
+  "sample": {
+    "count": 15,
+    "rowKeys": [
+      "id",
+      "projectID",
+      "agent",
+      "model",
+      "cost",
+      "tokens",
+      "outcome",
+      "time",
+      "title",
+      "location"
+    ],
+    "firstRowShape": {
+      "idKind": "string",
+      "titleKind": "string",
+      "directoryKind": "absent",
+      "timeKeys": [
+        "created",
+        "updated",
+        "busy",
+        "idle",
+        "viewed"
+      ],
+      "parentIDKind": "absent"
+    },
+    "cursorKind": "previous|next"
+  }
+}
+{
+  "route": "/api/session?limit=2",
+  "status": 200,
+  "contentType": "application/json",
+  "xNextCursor": null,
+  "bodyKind": "object{data,cursor}",
+  "sample": {
+    "count": 2,
+    "rowKeys": [
+      "id",
+      "projectID",
+      "agent",
+      "model",
+      "cost",
+      "tokens",
+      "outcome",
+      "time",
+      "title",
+      "location"
+    ],
+    "firstRowShape": {
+      "idKind": "string",
+      "titleKind": "string",
+      "directoryKind": "absent",
+      "timeKeys": [
+        "created",
+        "updated",
+        "busy",
+        "idle",
+        "viewed"
+      ],
+      "parentIDKind": "absent"
+    },
+    "cursorKind": "previous|next"
+  }
+}
+{
+  "route": "/api/session?limit=2&cursor=x",
+  "status": 400,
+  "contentType": "application/json",
+  "xNextCursor": null,
+  "bodyKind": "object{_tag,message}",
+  "sample": {
+    "_tag": "InvalidCursorError",
+    "message": "Invalid cursor"
+  }
+}
+{
+  "route": "/api/session?order=desc",
+  "status": 200,
+  "contentType": "application/json",
+  "xNextCursor": null,
+  "bodyKind": "object{data,cursor}",
+  "sample": {
+    "count": 15,
+    "rowKeys": [
+      "id",
+      "projectID",
+      "agent",
+      "model",
+      "cost",
+      "tokens",
+      "outcome",
+      "time",
+      "title",
+      "location"
+    ],
+    "firstRowShape": {
+      "idKind": "string",
+      "titleKind": "string",
+      "directoryKind": "absent",
+      "timeKeys": [
+        "created",
+        "updated",
+        "busy",
+        "idle",
+        "viewed"
+      ],
+      "parentIDKind": "absent"
+    },
+    "cursorKind": "previous|next"
+  }
+}
+{
+  "route": "/api/session?directory=C%3A%2F",
+  "status": 200,
+  "contentType": "application/json",
+  "xNextCursor": null,
+  "bodyKind": "object{data,cursor}",
+  "sample": {
+    "count": 0,
+    "rowKeys": null,
+    "firstRowShape": null,
+    "cursorKind": "previous|next"
+  }
+}
+{
+  "route": "/session",
+  "status": 200,
+  "contentType": "text/html",
+  "xNextCursor": null,
+  "bodyKind": "string",
+  "sample": "<!doctype html>\n<html lang=\"en\" style=\"background-color: var(--v2-background-bg-deep, #fafafa)\">\n  <head>\n    <meta char"
+}
+{
+  "route": "/experimental/session?limit=2",
+  "status": 200,
+  "contentType": "text/html",
+  "xNextCursor": null,
+  "bodyKind": "string",
+  "sample": "<!doctype html>\n<html lang=\"en\" style=\"background-color: var(--v2-background-bg-deep, #fafafa)\">\n  <head>\n    <meta char"
+}

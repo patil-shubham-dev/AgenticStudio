@@ -1,0 +1,46 @@
+{
+  "target": {
+    "providerID": "opencode",
+    "id": "glm-5.3-flash-free",
+    "variant": "max"
+  },
+  "eventTypes": [
+    "session.created",
+    "session.inbox.enqueued",
+    "session.execution.started",
+    "session.instructions.updated",
+    "session.inbox.delivered",
+    "session.step.started",
+    "session.text.started",
+    "session.text.delta",
+    "session.text.ended",
+    "session.step.streamed",
+    "session.step.ended",
+    "session.usage.updated",
+    "session.execution.succeeded"
+  ],
+  "deltas": "OKOK",
+  "promptRespParts": -1,
+  "totalEvents": 14,
+  "consumerError": null,
+  "promptAcceptMs": 20,
+  "routeProof": {
+    "providerID": null,
+    "modelID": null,
+    "variant": null,
+    "tokens": {
+      "input": 1055,
+      "output": 3,
+      "reasoning": 0,
+      "cache": {
+        "read": 16320,
+        "write": 0
+      }
+    },
+    "cost": 0,
+    "error": null
+  },
+  "replyText": "",
+  "cleanedUp": true,
+  "sessionPathOpened": true
+}
