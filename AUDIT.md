@@ -48,8 +48,9 @@ What is genuinely missing or broken is concentrated in four areas:
    build.
 4. **Unmerged upstream reliability fixes:** 7 commits (~870 insertions on our
    side of the tree, tests included) fixing UI freezes, approval cards, mid-turn
-   history state and preference-save storms exist on
-   `origin/claude/dazzling-ritchie-00f3le` and were never merged.
+   history state and preference-save storms existed on
+   `origin/claude/dazzling-ritchie-00f3le` and were never merged. **Ported in
+   P1** (2026-11-14), one commit each, with their tests.
 
 ---
 
@@ -65,7 +66,7 @@ What is genuinely missing or broken is concentrated in four areas:
 |---|---|---|
 | `reference/` is absent (repo root and under `new-2.42304.0/`) | `Test-Path` checks | `prepare:ui` / `npm run build` / the `extract-*.mjs` generators still cannot run in-repo; `src/generated/` stays frozen. `prepare:ui`'s two `public/` outputs (`public/assets/v1` + `public/reference`, 33 files / 3,142,452 bytes) were restored on this workstation from the packaged build's `app.asar` — byte copies of the same snapshot inputs, gitignored. That is a local repair, not a repo change: a fresh clone still needs `reference/`. |
 | `node_modules` installed in `app/`, `harness/`, `tools/` with `npm ci` from the committed lockfiles (no version changes) | install logs | npm 11.20 gates lifecycle scripts behind `allowScripts`: electron's binary download and the harness natives (koffi, node-pty, tree-sitter-bash) were skipped until explicitly approved/rebuilt. Harness approvals are now recorded in `harness/package.json`; electron was restored with its own `install.js`. A fresh `npm ci` in `app/` needs the same electron repair until `app/package.json` records it (P4). |
-| Build: `npm run prepare:ui` still fails (no `reference/`), but `vite build` **works on Windows** once `public/` is restored — after normalizing a Windows-only path bug in `vite.config.js` (proven with a temporary config copy) | build log: `[plugin emit-highlight-evidence] Error: Both syntax worker production graphs must be observed`; normalized-temp-config build exit 0 with complete `dist/` (`highlight-build.json`, `word-diff-build.json`, `response-math-build.json`, `dist/reference`) | Real repo bug, not an environment artifact: lines 25/29 compare `path.relative()` results (backslashes on Windows) with POSIX module ids, so the worker-graph recorder never matches. A separator-normalizing helper plus a regression test is the fix (P1 item 0). |
+| Build: `npm run prepare:ui` still fails (no `reference/`), but `vite build` **works on Windows** once `public/` is restored — the path-separator bug is fixed in `3aa207b` | build log: before the fix, `[plugin emit-highlight-evidence] Error: Both syntax worker production graphs must be observed`; after it, `npx vite build` exit 0 (23 s) with complete `dist/` (`highlight-build.json`, `word-diff-build.json`, `response-math-build.json`, `dist/reference`) | Real repo bug, not an environment artifact: lines 25/29 compared `path.relative()` results (backslashes on Windows) with POSIX module ids, so the worker-graph recorder never matched. `3aa207b` normalizes both call sites and adds `tests/vite-config-separators.test.mjs`. |
 | Harness suite: **847 tests / 771 pass / 70 fail / 6 skipped** (post-install, `npm test`) | `%TEMP%\p0-harness-test.txt` | 29 previously import-crashing files now run (the earlier 622/529/88 baseline covered only the 61 importable files). The 70 failures are environment classes — Windows symlink EPERM/ENOENT (10), `spawn EFTYPE` (6), `ERR_UNSUPPORTED_ESM_URL_SCHEME` (3, a genuine Windows code bug), `listen EACCES` (2), macOS Seatbelt/POSIX-signal expectations, missing agent CLIs (Gemini/Kimi/Qwen/ZCode), ~30 assertions in those areas — plus one file-level crash (`bash-description-fallback.test.mjs`, TypeError line 14). The OpenCode bridge surface is green except two POSIX-class cases; the Windows-specific "no Seatbelt shell wrapper and no SHELL override on Windows" case passes. |
 | App suite: **5,963 tests / 4,978 pass / 908 fail / 13 cancelled / 64 skipped** (714 files, `--test-concurrency=1 --test-timeout=60000`, 62.9 min, exit 1) | `%TEMP%\p0-app-test-60s.txt` (UTF-16LE; UTF-8 copy `…-60s-utf8.txt`) | First measured app baseline on this machine. Failures are dominated by missing inputs (**310** tests: `reference/` + `vendor/`) and Windows test-harness path bugs (**232**: `new URL(…).pathname` = `/C:/…`), not product logic — see §5.3 for the breakdown. |
 | Packaged Windows build exists: v0.2.187, bundles `app.asar` (48.4 MB) **plus `harness/` inside `resources/`** | `OpenClaude Desktop-win32-x64/` | A Windows pipeline produced it upstream, but it predates v0.4.0 content, the windows-beta sync and all 15 of our commits — stale vs source. It is also the source of the restored `prepare:ui` assets. |
@@ -82,28 +83,34 @@ OpenCode PoC + v2 adapter stages A–D, docs). Branch-by-branch:
 | `origin/main` (tip `603c642`, tag `v0.2.187-windows-beta`) | 0 commits we lack | fully contained |
 | `ui-next` / `feat/windows` (tip `89b1de4`, 205 commits) | **blob-identical trees** to ours (`app/` 3799 files, `harness/` 313 files, 0 differences) | squash-sync artifact — **nothing to port** |
 | `ui-v3` (tip `9172678`, 49 commits) | WIP next-gen UI based on official **3.6556.2**, "GUI acceptance pending" upstream | future reference; upstream hasn't merged it either |
-| `claude/dazzling-ritchie-00f3le` (7 commits) | forked from our history at `9ad3a73`; fixes verified absent from main (`observeSafely`, `approval-owner-model.mjs`, `stop-settles-stale-turn.test.mjs` not in main) | **prime port candidate** |
+| `claude/dazzling-ritchie-00f3le` (7 commits) | forked from our history at `9ad3a73`; fixes were verified absent from main (`observeSafely`, `approval-owner-model.mjs`, `stop-settles-stale-turn.test.mjs`) | **ported in P1** (`bcfa34d`, `da0c92f`, `b44d4ca`, `b5c14dc`, `7d9232f`, `9e5c7b8`, `e5c58e7`) |
 | `claude/loving-noether-1aagqz` (1 commit) | deletes internal source-study records | n/a for us (those dirs don't exist in our tree) |
 | `old-ui` + `feat/cu-provider-01/02/03` | computer-use provider design explorations targeting the old UI | future feature reference (Win32 computer-use driver is a documented gap) |
 | tags `v0.2.186`, `v0.2.187`, `v0.2.187-windows-beta`, `v0.4.0` | all in main history except `v0.3.0` (old-UI line) | v0.4.0 content ("computer use, first-run requirements, bug sweep") **is** in our tree |
 
 **The 7 unmerged reliability fixes** (`origin/claude/dazzling-ritchie-00f3le`,
 Nov 4, 2026, ~1744 insertions across 68 files — roughly half on our
-`new-2.42304.0/` side, the rest on the deleted `old-2.31226.0/`):
+`new-2.42304.0/` side, the rest on the deleted `old-2.31226.0/`). All seven are
+ported; only the `new-2.42304.0/` half was applied:
 
-1. `60e75cf` — Fix UI freezes while the core keeps working (829 ins; adds
-   `observeSafely()` event isolation in `main.cjs`, new `interrupt-turn.cjs`,
+1. `60e75cf` → `bcfa34d` — Fix UI freezes while the core keeps working (829 ins;
+   adds `observeSafely()` event isolation in `main.cjs`, new `interrupt-turn.cjs`,
    harness test `stop-settles-stale-turn.test.mjs`)
-2. `5ee9ff9` — Keep long command output from holding up the window (290 ins)
-3. `c89bd16` — Show a nested sub-agent's approval card after a late window
-   (adds `approval-owner-model.mjs` + test)
-4. `567d6f7` — A history turn cut off mid-turn no longer reads as running
-5. `d242065` — End a review whose prompt never reached the log
-6. `52a0ea7` — Coalesce the event stream's preference saves; bound ledger ids
-7. `17555b9` — Keep the routine approval hook first in `receive()`
+2. `5ee9ff9` → `b44d4ca` — Keep long command output from holding up the window
+   (290 ins)
+3. `c89bd16` → `b5c14dc` — Show a nested sub-agent's approval card after a late
+   window (adds `approval-owner-model.mjs` + test)
+4. `567d6f7` → `9e5c7b8` — A history turn cut off mid-turn no longer reads as
+   running
+5. `d242065` → `7d9232f` — End a review whose prompt never reached the log
+6. `52a0ea7` → `e5c58e7` — Coalesce the event stream's preference saves; bound
+   ledger ids
+7. `17555b9` → `da0c92f` — Keep the routine approval hook first in `receive()`
 
 Each includes its own tests. Porting = cherry-pick the `new-2.42304.0/` half and
-resolve conflicts against the two syncs that landed after their base.
+resolve conflicts against the two syncs that landed after their base. Conflicts:
+`source-file-tool.jsx` (kept the local `revealInFileManagerLabel` import) and
+`background-tasks-model.test.mjs` (kept the upstream at-any-depth test).
 
 ---
 
@@ -346,20 +353,25 @@ mission (free keys); P1 is pre-validated upstream work worth taking early.
    recorded in §5.3. All six OpenCode acceptance items verified in the real UI,
    evidence under `new-2.42304.0/analysis/` (gitignored).
 
-### P1 — Build fix + port the 7 unmerged upstream reliability fixes
+### P1 — Build fix + port the 7 unmerged upstream reliability fixes (complete)
 
-0. **Windows build fix first (new, verified):** normalize path separators at
-   `app/vite.config.js` lines 25/29 (`path.relative()` output vs POSIX module
-   ids). Without it, `vite build` fails on Windows at chunk emission even when
-   `public/` is complete. Two lines, no behavior change on macOS/Linux; adds a
-   guard test if practical.
-1. Cherry-pick the `new-2.42304.0/` half of `origin/claude/dazzling-ritchie-00f3le`
-   (`60e75cf`, `17555b9`, `5ee9ff9`, `c89bd16`, `d242065`, `567d6f7`, `52a0ea7`),
-   resolving conflicts against the two syncs that landed after their base. These fix
-   UI freezes, approval-card display, review end, mid-turn history state and
-   preference-save storms — user-facing reliability, with tests included.
-   Acceptance: all 7 commits' tests pass (`stop-settles-stale-turn`,
-   `approval-owner-model`, …); no regressions vs the P0 baseline.
+0. ✅ **Windows build fix:** normalize path separators at `app/vite.config.js`
+   lines 25/29 (`path.relative()` output vs POSIX module ids). Without it,
+   `vite build` failed on Windows at chunk emission even with `public/` complete.
+   Landed in `3aa207b` with `tests/vite-config-separators.test.mjs`; `npx vite
+   build` now exits 0 on Windows.
+1. ✅ **Port all 7 reliability fixes** from `new-2.42304.0/` half of
+   `origin/claude/dazzling-ritchie-00f3le` — mapping in §3. These fix UI freezes,
+   approval-card display, review end, mid-turn history state and preference-save
+   storms. Two conflicts resolved as noted in §3. Test evidence: app combined
+   123/124 (`interrupt-turn`, `protocol-0155-state`, `approval-owner-model`,
+   `background-tasks-model`, `session-operations`, `activity`, `code-fence`,
+   `command-row-model`); harness combined 70/76 (`stop-settles-stale-turn`,
+   `background-jobs`, `approval`, `projection`). Every failure is a pre-existing
+   Windows class (CRLF source regex, `/w` vs `C:\w`, path/symlink `approval`
+   cases); the new and changed tests pass. `npx vite build` exit 0. **The 63-min
+   full app suite was not rerun**, so P1's "no regressions" bar is covered by
+   targeted tests, not a full baseline re-measurement.
 
 ### P2 — Universal provider layer (the free-keys mission)
 
@@ -418,18 +430,11 @@ mission (free keys); P1 is pre-validated upstream work worth taking early.
 
 ## 7. First recommended improvement
 
-**P1: make Windows builds green (the two-line `vite.config.js` fix), then port
-the 7 upstream reliability fixes.**
-
-Rationale: P0 established that the product runs — installs, harness suite, build
-(path-separator normalization only), and the full OpenCode UI path (discover →
-select → send → stream → stop → rate-limit display) are verified in the real app.
-The cheapest next win is the build fix that turns "builds on my Mac" into
-"builds here". After that, the 7 upstream commits are pre-validated, tests
-included, and fix user-visible freezes/approval bugs.
-
-Run **P2 item 4 (free-key enablement)** in parallel — it is mostly configuration
-through the existing `llm-pi-ai` seam and does not touch the UI. P3 (Windows
-completion) follows once P1 lands, starting with the measured Windows bug classes
-from §5.3: `ERR_UNSUPPORTED_ESM_URL_SCHEME`, `listen EACCES`, symlink
-assumptions, and `package-win.mjs`.
+**P1 is complete** — Windows builds are green (`3aa207b`) and all 7 upstream
+reliability commits are ported (`bcfa34d`…`e5c58e7`). **Next: P2 (free-key
+provider layer)** through the existing `llm-pi-ai` seam: first prove one free
+OpenAI-compatible key streams a turn end-to-end, then add the first-class preset
+rows (OpenRouter, Gemini key tier, Groq, GitHub Models, Cerebras, Mistral) and
+the keyless Ollama / LM Studio rows. P3 (Windows completion) follows, starting
+with the measured classes from §5.3: `ERR_UNSUPPORTED_ESM_URL_SCHEME`,
+`listen EACCES`, symlink assumptions, and `package-win.mjs`.

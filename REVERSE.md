@@ -216,13 +216,11 @@ Overridable via `CODE_DESKTOP_DATA` / `CODE_DESKTOP_DATA_DIR` env.
   binary needs `node node_modules/electron/install.js` and the harness natives
   need explicit approval + `npm rebuild` (koffi, node-pty, tree-sitter-bash; now
   recorded in `harness/package.json`). `prepare:ui` remains blocked by the absent
-  `reference/`, but `vite build` succeeds once `public/` is restored **and** the
-  Windows path-separator bug in `vite.config.js` is normalized: lines 25/29
-  compare `path.relative()` results (backslashes on Windows) with POSIX module
-  ids in the `emit-highlight-evidence` plugin, so the worker-graph recorder never
-  matches and the build dies with `Both syntax worker production graphs must be
-  observed`. A temporary normalized config built a complete `dist/`; the repo
-  config was left untouched (fix is AUDIT.md P1 item 0).
+  `reference/`, but `vite build` succeeds once `public/` is restored; the Windows
+  path-separator bug (lines 25/29 compared `path.relative()` results with POSIX
+  module ids, so the `emit-highlight-evidence` worker-graph recorder never
+  matched) is fixed in `3aa207b` and `npx vite build` exits 0 on Windows.
+  `tests/vite-config-separators.test.mjs` guards the two call sites.
 
 ---
 
@@ -737,11 +735,14 @@ don't implement checklist items that add no user value.
   event handling, abandoned-stream cleanup, memory checks, bundle-budget guards.
 - Acceptance: `npm test` green in `app/` + `harness/`; new suites for every failure
   mode listed in SPEC §14.
-- **Status: baselines established** — harness 847/771/70/6 (§4.8); app
-  5,963/4,978/908/13/64 across 714 files (62.9 min; breakdown in AUDIT.md §5.3).
-  Remaining failures are Windows/platform classes (missing `reference/`/`vendor/`
-  inputs, `URL.pathname`, symlinks, ESM URL scheme, `listen EACCES`,
-  Seatbelt/POSIX signals, missing agent CLIs), tracked as P3 in AUDIT.md §6.
+- **Status: baselines established and reliability fixes ported** — harness
+  847/771/70/6 (§4.8); app 5,963/4,978/908/13/64 across 714 files (62.9 min;
+  breakdown in AUDIT.md §5.3). The 7 upstream reliability fixes from
+  `claude/dazzling-ritchie-00f3le` are now in `main` (`bcfa34d`…`e5c58e7`, mapping
+  in AUDIT.md §3) with their tests. Remaining failures are Windows/platform
+  classes (missing `reference/`/`vendor/` inputs, `URL.pathname`, symlinks, ESM
+  URL scheme, `listen EACCES`, Seatbelt/POSIX signals, missing agent CLIs),
+  tracked as P3 in AUDIT.md §6.
 
 ### Phase 6 — Reconstruction improvements
 - Modules: per `Difference.md` priorities.
@@ -750,10 +751,10 @@ don't implement checklist items that add no user value.
   `reference/` restoration for in-repo builds).
 - Acceptance: each gap closed has its SPEC test; visual changes screenshot-diffed
   against the original.
-- **Status: pending** — now also includes the Windows `vite.config.js`
-  separator fix (AUDIT.md §6 P1 item 0), porting the 7 unmerged upstream
-  reliability fixes (AUDIT.md §3) and the Windows packaging fix (`ditto` → native
-  zip step, icon pipeline, AUDIT.md §6 P3).
+- **Status: pending** — the Windows `vite.config.js` separator fix (`3aa207b`)
+  and the 7 upstream reliability ports (`bcfa34d`…`e5c58e7`) are done. Remaining:
+  the Windows packaging fix (`ditto` → native zip step, icon pipeline, AUDIT.md
+  §6 P3) and the provider/preset work (P2).
 
 **Test requirements across all phases** (SPEC §14): unit + discovery + integration +
 streaming + cancellation + multi-conversation + IPC + UI regression + startup +
@@ -793,10 +794,10 @@ Priority order when adding anything: **(1)** reuse an existing implementation,
    the harness natives unless `allowScripts` approves them (harness approvals are
    recorded in `harness/package.json`; `app/package.json` still needs an entry, or
    a documented post-install step).
-3. **Windows `vite build` bug**: `vite.config.js` lines 25/29 compare
-   `path.relative()` results with POSIX module ids, so the
-   `emit-highlight-evidence` plugin fails at chunk emission on Windows until the
-   separator normalization (AUDIT.md §6 P1 item 0) lands.
+3. **Windows `vite build` bug — fixed** in `3aa207b`: `vite.config.js` lines
+   25/29 now normalize `path.relative()` results before comparing them with
+   POSIX module ids, and `tests/vite-config-separators.test.mjs` guards both
+   call sites. `npx vite build` exits 0 on Windows.
 4. **Packaged build is stale**: shipped `OpenClaude Desktop-win32-x64/` is v0.2.187
    — it predates the v0.4.0 sync, the windows-beta sync, and the OpenCode v2
    adapter.
@@ -811,8 +812,9 @@ Priority order when adding anything: **(1)** reuse an existing implementation,
    SPEC.md §0's 86/101 and 40-generators figures are stale (targeted edits pending).
 9. **Upstream divergence**: `ui-next`/`feat/windows` are content-identical to our
    tree (nothing to port); `ui-v3` is upstream's unmerged next-gen UI (3.6556.2);
-   `claude/dazzling-ritchie-00f3le` carries **7 unmerged reliability fixes** (~870
-   insertions on our side, tests included) — prime port candidate (AUDIT.md §3).
+   `claude/dazzling-ritchie-00f3le`'s **7 reliability fixes** (~870 insertions on
+   our side, tests included) are ported to `main` (`bcfa34d`…`e5c58e7`, mapping in
+   AUDIT.md §3).
 10. OpenCode managed port 28894 is fixed for *shared* services — app-owned instances
    must pass explicit `--port` (§7.2).
 11. Packaging requires the platform-specific harness swap (`npm ci --os --cpu`) —
@@ -856,7 +858,8 @@ structured and navigable; reference exact paths instead of pasting whole files.
 |---|---|---|---|
 | r1 | 2026-11-13 | Initial baseline: full architecture map (§1–§4), feature status (§5), design language (§6), integrations incl. OpenCode PoC findings (§7), roadmap (§8), limitations (§10). Corrections applied: harness test counts 86/101 (not 113); `reference/` absence documented; `@phosphor-icons/react` flagged dead. | Phase 0 of the universal-harness conversion (user-approved task: OpenCode PoC + REVERSE.md) |
 | r2 | 2026-11-14 | Audit refresh (full evidence in `AUDIT.md`): OpenCode v2 adapter stages A–D flip planned→implemented (§5, §7.2, §8) with commit refs; counts corrected (harness 90 npm-test suites/105 files, 48 extract generators, 80 ui-test scripts, `main.cjs` 4698); `reference/` blast radius corrected — 164 app test files fail ENOENT without it, not skipped (§6.6); `node_modules` absence documented as the top blocker (§6.6, §10.2); packaged-build staleness, `package:win` `ditto` blocker, no-updater, and upstream divergence incl. 7 unmerged reliability fixes recorded (§10); roadmap statuses updated (§8). | Audit task (user-approved; no app code changed) |
-| r3 | 2026-11-14 | P0 measured baselines and Windows findings: harness 847/771/70/6; app **5,963/4,978/908/13/64** across 714 files (62.9 min, exit 1), classes — missing `reference/`/`vendor/` inputs 310, `URL.pathname` test bug 232 (173 Vite + 15 timeouts + 44 `spawn EFTYPE`), symlink `EPERM` + CRLF 100, remaining 278. `reference/` impact corrected to **308 tests** (291 test-level + 17 file-level import crashes) plus 2 vendor-fixture files. Windows `vite.config.js` separator fix + regression test added; build and launch verified. | P0 completion (user-approved docs + build fix) |
+| r3 | 2026-11-14 | P0 measured baselines and Windows findings: harness 847/771/70/6; app **5,963/4,978/908/13/64** across 714 files (62.9 min, exit 1), classes — missing `reference/`/`vendor/` inputs 310, `URL.pathname` test bug 232 (173 Vite + 15 timeouts + 44 `spawn EFTYPE`), symlink `EPERM` + CRLF 100, remaining 278. `reference/` impact corrected to **308 tests** (291 test-level + 17 file-level import crashes) plus 2 vendor-fixture files. Windows `vite.config.js` separator bug diagnosed; a temporary normalized config built a complete `dist/` and the app launched. | P0 completion (user-approved docs update) |
+| r4 | 2026-11-14 | P1 complete: Windows Vite worker-graph separator fix (`3aa207b`) with regression test, build exit 0; all 7 `claude/dazzling-ritchie-00f3le` reliability fixes ported to `main` (`bcfa34d`, `da0c92f`, `b44d4ca`, `b5c14dc`, `7d9232f`, `9e5c7b8`, `e5c58e7`), mapping and targeted test evidence in AUDIT.md §3/§6. §1.7, §8 Phase 5/6 and §10 items 3/9 updated. | P1 completion (user-approved task) |
 
 *Next revision triggers (expected):* environment bring-up (`npm install`,
 `reference/` restoration) → §6.6/§10.1–2 resolved and real app-suite baselines
