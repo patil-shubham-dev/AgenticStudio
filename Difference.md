@@ -2,7 +2,7 @@
 
 Read it as: **SPEC.md** = what the new universal app must have; **this repo**
 (`new-2.42304.0/` + the packaged win32-x64 build) = what exists today. Evidence:
-the two full inventories of `app/` (713 test files) and `harness/` (113 suites)
+the two full inventories of `app/` (714 test files) and `harness/` (113 suites)
 plus the shipped `app.asar`.
 
 Verdict up front: **the UI surface is essentially complete** — this is not a
@@ -89,7 +89,7 @@ Ranked; each is small, concrete, and preserves the §1 invariants.
 11. **Computer use: extract the JS service layer** (`electron/computer-use/*`, 37
     modules) so the tool contract (`capture/click/type/…`) is driver-swappable;
     then a Win32 driver becomes Part 3 work instead of a rewrite.
-12. **Test-suite sharding.** 713 files forced through `--test-concurrency=1`;
+12. **Test-suite sharding.** 714 files forced through `--test-concurrency=1`;
     shard by directory for CI/local speed (isolation is per-file already).
 13. **Sync the docs.** SPEC.md §2N/Difference are living docs — update in the
     same commit as behavior changes (AGENTS.md convention).

@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import fs from 'node:fs/promises';
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
@@ -10,6 +10,9 @@ import { BUNDLED_LANGUAGES } from "./src/highlight-languages.mjs";
 // Record the actual production worker graph rather than inferring shipped
 // grammars from source imports. Keep evidence deterministic across packaging.
 const highlightWorkers = new Map();
+// Rollup reports absolute module ids, so `relative()` answers with the host
+// separator. Every comparison below is written against Vite's POSIX ids.
+const modulePath = id => relative(import.meta.dirname, id).split(sep).join("/");
 // Every bundled grammar of the original table (c5a058668, 235 ids) ships as a
 // lazy chunk; embedded grammars they import (e.g. html -> javascript, css) may
 // add modules but never replace one of these.
@@ -22,11 +25,11 @@ const recordHighlightWorker = () => ({
   generateBundle(_options, bundle) {
     const chunks = Object.values(bundle).filter(output => output.type === "chunk");
     const modules = [...new Set(chunks.flatMap(output => Object.keys(output.modules)
-      .map(id => relative(import.meta.dirname, id))))].sort();
+      .map(modulePath)))].sort();
     const grammars = modules.filter(id => /@shikijs\/langs\/dist\//.test(id));
     const names = grammars.map(id => id.split("/").at(-1));
     const entry = chunks.find(output => output.isEntry);
-    const entryName = entry ? relative(import.meta.dirname, entry.facadeModuleId ?? entry.fileName) : null;
+    const entryName = entry ? modulePath(entry.facadeModuleId ?? entry.fileName) : null;
     if (entryName === 'src/word-diff-worker.mjs') {
       if (JSON.stringify(modules) !== JSON.stringify(['src/word-diff-model.mjs', 'src/word-diff-worker.mjs']))
         throw new Error(`Unexpected word diff worker dependency graph: ${modules.join(', ')}`);
