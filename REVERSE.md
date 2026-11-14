@@ -430,6 +430,8 @@ this table is the implementation-verified index.
 | Empty-state illustrations | same | ◐ | only **4 SVGs** present (§6.5): session-progress / session-artifacts (+dark) — original has a wider illustration set |
 | Terminals (multi-terminal, PTY, shell integration) | same | ✔ | `terminal-service.cjs` (17 ops), `node-pty`, `terminal-store` |
 | MCP | support + sandboxed app surfaces | ✔ | channels `mcp-app:*` (6), event `mcp_tool_call`, `mcp-app-sandbox` protocol |
+| MCP App widget model context (the widgets a card shared with the model) | `ui/update-model-context` → the next send's `toolStates` → the `<widget_context_hint>` and `read_widget_context` | ✔ (wired 2026-11-15) | `mcp-apps-host.cjs` `hintWidgetContext` / `readWidgetContext`, `agent-tools/widget-context.mjs` (`mcp__code_desktop__read_widget_context`), the hint goes into the text of the next `turn/start` |
+| Preview port identity (who holds a port: ours or another program's) | the native module's `listTcpListeners` / `getProcessLineage` | ✔ (lsof/ps; netstat + PowerShell on Windows) | `r3b-preview-host.mjs` `hostProcessInfo` |
 | Computer use | native macOS driver | ◐ | `app/native/computer-use/` is **macOS-only SwiftPM**; Windows ships without it; events `computer-use-*` exist; **Part 3 plan: Win32 driver** (features.md) |
 | Watch/record | screen observation | ◐/✔ | `watch-record:*` (5 actions), event `watch-record-complete` |
 | File previews | secure custom-scheme rendering | ✔ | `file-preview` protocol + `preview-*` (49 actions, `preview-service.cjs`) |

@@ -325,6 +325,42 @@ imports declared), no references to the deleted old-UI tree,
 `@phosphor-icons/react` confirmed dead, `win-process.js` triplicated byte-identical
 (intentional, Difference.md improvement #2), GrowthBook host-table gating present.
 
+### 5.4 The installed Claude Desktop on this machine (5.11492.5.0) — comparison
+
+The newer app installed here (MSIX `Claude_5.11492.5.0_x64__pzs8sxrjxfjjc`) was
+inspected with REA and by reading its own package. Its frontend is the same
+build this repository was sliced from: **383 of the 421 chunk hashes** under
+`app/src/generated/` exist in the installed `ion-dist/assets/v1`, so the UI this
+repository carries is current. The differences are therefore in the **host**
+(main process) and in what the newer build added on top.
+
+What the installed app has that this repository does not:
+
+| Area | Installed 5.11492.5.0 | This repository |
+|---|---|---|
+| Local sessions over SSH | `claude-ssh-proxy.exe`, `claude-ssh-broker.exe`, `claude-ssh-askpass.exe`, an `ssh_engine` mode in the local-agent manager | no SSH / WSL sessions (documented, `session-rail-meta.cjs`) |
+| Computer use on Windows | `@ant/computer-use-mcp` + a Win32 driver | macOS-only native driver (P3 #13) |
+| Cowork's VM | `cowork-svc.exe` + `smol-bin.x64.vhdx` (a Windows disk) | the packaged image is the darwin/arm64 one |
+| Browser extension (Claude in Chrome) | the official extension, a native-messaging host and an MCP server (`[claude-in-chrome] MCP server registered`) | its own bridge and extension (`claude-ext/`), the tools reach the cores |
+| Office add-ins | `office365-mcp` (MSAL), an Office trusted catalog | none |
+| Account surfaces | `/admin-settings/*` (85 routes), `/settings/memory`, `/settings/browser-extension`, Spaces, Buddy (BLE pairing) | none (a personal desktop clone on the user's own keys) |
+| Media / simulator protocols | `claude-media://` (HMAC-signed, range requests), `claude-simulator://` | none (the clone's UI does not ask for them) |
+
+What this repository has that the installed app does not (by design): the
+universal core layer (9 cores, free-tier presets, keyless local models), the
+OpenCode v2 backend, the extension packs, the zh-CN i18n and the 26 code themes.
+
+What the installed app had and this repository had **half** of: the widgets'
+model context (an MCP App card can share its state with the model). The host
+collected the states and dropped them; both halves are now wired
+(P3 #15, `086695f`).
+
+The comparison's outcome for this pass: the installed app's *own* build is not
+the gap — the gap is the host's Windows answers, and those were fixed (P3 #9,
+#10, #14). The remaining installed-app features above are large subsystems
+(SSH, Win32 computer use, the Cowork VM, Office) and are listed as gaps, not
+promised.
+
 ---
 
 ## 6. Prioritized roadmap
@@ -414,22 +450,19 @@ rerun.
 
 ### P3 — Windows completion
 
-9. **Fix the Windows test-harness path/exec bug (`URL.pathname`)**: test helpers
-   build paths with `new URL('../electron/agent-tools-server.mjs',
-   import.meta.url).pathname`, which is `/C:/…` on Windows.
-   `spawn(process.execPath, ['/C:/…'])` starts Node against a nonexistent entry,
-   so the MCP request promise never settles and the test hangs until the guard
-   timeout; `TOOLS_DIR` built the same way makes `createAgentToolsHost` find no
-   tool modules. The same value is passed as Vite's `root` by 13 test files, so
-   `/src/…` resolves outside the project (**173 SSR failures**), and `.cjs`
-   fixtures are spawned directly (**44 `spawn EFTYPE`** — Windows cannot exec a
-   shebang script). Replace with `fileURLToPath`/`path.resolve` and run JS
-   fixtures through `process.execPath`. **232 suite failures; test-only** —
-   product code uses `path.join(__dirname, …)`.
-10. **Line endings**: `core.autocrlf=true` checks source out with CRLF while
-    `\n`-anchored source assertions expect LF (`activity.test.mjs`'s stats test,
-    `routine-approvals.test.mjs`), failing tests that pass on macOS. Add a
-    `.gitattributes` `eol=lf` policy for source/tests or normalize in the tests.
+9. ✅ **The Windows test-harness path/exec bug (`URL.pathname`) is fixed**
+   (`f5109a3`): the helpers build their paths with `fileURLToPath(new URL(…,
+   import.meta.url))`, so a spawned entry point starts (`agent-tools-host` used
+   to hang the whole suite), a Vite `root` points at the project (the 173 SSR
+   failures are gone) and a `.cjs` fixture runs under `process.execPath`
+   (CodexClient takes the arguments of an explicit binary, `options.serverArgs`).
+   The channel's own check follows the platform too (a named pipe on Windows,
+   the private folder where the socket is a file).
+10. ✅ **Line endings are LF on every platform** (`e0b7759`): the `.gitattributes`
+    policy (`* text=auto eol=lf`) keeps the checkout byte-identical to the
+    repository, so a template literal that spans lines holds the same string on
+    Windows as on macOS (the zh-CN dictionary lookups that failed on 59
+    assertions now pass).
 11. **Fix `package-win.mjs` for Windows**: replace the `ditto` zip step with a
     native path (`Compress-Archive`/bsdtar), add an icon pipeline that doesn't
     need a Mac iconset, then actually run `package:win` here. Acceptance: a fresh
@@ -438,6 +471,15 @@ rerun.
 12. **Auto-updater decision**: either wire `electron-updater` (needs a release
     channel) or remove/disable the dead "Check for updates" copy.
 13. **Computer-use Win32 driver** (Part 3 — large, separate effort).
+14. ✅ **The preview's port identity check answers on Windows** (`c26c9f9`):
+    `netstat -ano` for the listeners and one PowerShell query for the process
+    table (the pid, its parent, its name), where the host used to answer
+    nothing and every port stayed "unknown" — a port another program held was
+    treated as this app's own.
+15. ✅ **The widgets' model context reaches the model** (`086695f`): the
+    `<widget_context_hint>` names the MCP App widgets that shared their state,
+    and `read_widget_context` gives the model what a widget shared
+    (R4i-mcp MC1, kept but unwired until now).
 
 ### P4 — Hygiene (continuous)
 
