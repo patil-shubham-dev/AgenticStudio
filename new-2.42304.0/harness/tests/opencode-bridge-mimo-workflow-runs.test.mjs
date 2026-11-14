@@ -88,6 +88,7 @@ test('a stopped foreground run is resumable; once MiMo runs it again its card fo
 function mimoBridge(api) {
   const home = tmp()
   const bridge = new Bridge({ flavor: FLAVORS.mimo, binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, XDG_DATA_HOME: path.join(home, 'data') }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const calls = []
   bridge.notify = () => {}
   bridge.api = async (method, route, options = {}) => { calls.push({ method, route, options }); return api(method, route, options) }

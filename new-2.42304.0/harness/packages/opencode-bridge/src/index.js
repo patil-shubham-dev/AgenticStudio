@@ -21,12 +21,12 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { LineTransport, RpcError, METHOD_NOT_FOUND, INVALID_PARAMS, invalidParams } from './transport.js'
 import { coreSettingDefs, coreSettingValue, coreSettingsEnv, coreSettingsView, storedCoreSettings } from './core-settings.js'
-import { AgentServer } from './server.js'
+import { AgentServer, readServiceRegistration } from './server.js'
 import { BridgeConfig, readJson, toCodexMcp, toOpencodeMcp, writeAtomic } from './config.js'
 import { appToolsServer, appToolsPrefix, SESSION_ARG } from './app-tools.js'
 import { ThreadStore } from './store.js'
 import { ModelCatalog, providersFromV2, splitModel, variantOf, workingWindow } from './models.js'
-import { V2Stream, httpRateLimit, messagesFromV2, rulesToV2, sessionFromV2, unwrap } from './v2.js'
+import { V2Stream, configFromV2, httpRateLimit, listFromV2, messagesFromV2, providerListFromV2, rulesToV2, sessionFromV2, statusesFromV2, unwrap } from './v2.js'
 import { authFile, credentialOf, providerRank, storedCredentials } from './credentials.js'
 import { freeTierActive } from './flavor.js'
 import { MIMO_TOP_RUN, Projector, actorErrorLine, actorThreadId, errorInfoOf, execSubParts, isDefaultTitle, isExecScript, mcpServerOf, messageSliceQuery, parseActorThreadId, planOf, taskPlanOf, tokenBreakdown, addBreakdown, emptyBreakdown, toolItem, turnDiff } from './projection.js'
@@ -331,6 +331,30 @@ export class Bridge {
 
   async ensureServer() {
     if (this.server) return this.server.ready()
+    // Attach-first (stage D): adopt the user's own running service when its
+    // registration is there — the free-model quota lives in the account's
+    // service state, so a private server could not use it. The registration
+    // is read from the real profile (os.homedir) even when this bridge runs
+    // with an isolated HOME, and its password is never logged. Attach
+    // failure falls through to the private spawn below.
+    if (this.flavor.attachService) {
+      const registration = this.serviceRegistration()
+      if (registration) {
+        const server = this.server = new AgentServer({
+          flavor: this.flavor, binary: this.binary ?? '', runner: this.runner, nodeBinary: this.nodeBinary, log: this.log,
+          onExit: (info) => this.serverExited(info),
+        })
+        try {
+          await server.attach(registration)
+          this.log(`attached to the running ${this.flavor.name} service at ${server.url} (${server.apiGeneration}${server.version ? `, ${server.version}` : ''})`)
+          this.stopEvents = this.server.events((event) => this.onEvent(event), { onOpen: () => this.resync() })
+          return this.server
+        } catch (error) {
+          if (this.server === server) this.server = null
+          this.log(`attach to the running ${this.flavor.name} service failed (${error?.message || error}); starting our own`)
+        }
+      }
+    }
     if (!this.binary) throw new RpcError(-32000, `${this.flavor.name} is not installed. Download it in Settings › Cores or install \`${this.flavor.binary}\`.`)
     const env = this.config.write()
     const server = this.server = new AgentServer({
@@ -343,12 +367,17 @@ export class Bridge {
     try { await server.start() } catch (error) { if (this.server === server) this.server = null; throw error }
     this.stopEvents = this.server.events((event) => this.onEvent(event), { onOpen: () => this.resync() })
     // The app's own bridge: sessions of workflow agents whose runner was stopped before it could delete them.
-    if (!this.config.runnerDir && !this.sweptWorkflowSessions) {
+    // Only over a server this bridge spawned — an attached service holds the user's sessions too, and they
+    // are never touched (stage D isolation).
+    if (!this.server.attached && !this.config.runnerDir && !this.sweptWorkflowSessions) {
       this.sweptWorkflowSessions = true
       setTimeout(() => { if (!this.closed && this.clientName !== WORKFLOW_CLIENT) void this.removeWorkflowSessions({ timeoutMs: 60000 }).catch((error) => this.log(`workflow sessions: ${error?.message}`)) }, 0).unref?.()
     }
     return this.server
   }
+
+  /** The running service's registration, if the flavor attaches to one (tests stub this). */
+  serviceRegistration() { return readServiceRegistration(this.flavor) }
 
   serverEnv() {
     const p = this.flavor.envPrefix
@@ -801,12 +830,24 @@ export class Bridge {
 
   /**
    * One page of OpenCode's global session list, newest update first. `next` is OpenCode's cursor
-   * (x-next-cursor: the last session's time.updated) for the older rest, null at the end.
+   * (1.x: x-next-cursor, the last session's time.updated; 2.x: the opaque cursor.next of the
+   * {data, cursor} body — measured on 2.2.6) for the older rest, null at the end.
    * OpenCode hides archived sessions (time.archived, set by its own apps) unless asked: every page
-   * holds both kinds and sessionArchived() tells them apart, so Archived shows both.
-   * `roots` leaves sub-agent (task) sessions out on the server.
+   * holds both kinds and sessionArchived() tells them apart, so Archived shows both. 2.x takes no
+   * archived query (its default was not measured to hold them): app-archived sessions still classify
+   * through the store's own flag (sessionArchived prefers it).
+   * `roots` leaves sub-agent (task) sessions out on the server (2.x: parentID='null'; its bare
+   * `roots` query is accepted but does not filter — measured).
    */
   async sessionPage({ roots = false, cursor, limit = SESSION_PAGE } = {}) {
+    if (this.serverGeneration() === 'v2') {
+      const query = { limit, ...(roots ? { parentID: 'null' } : {}), ...(cursor ? { cursor } : {}) }
+      const result = await this.api('GET', '/api/session', { query })
+      const rows = Array.isArray(result?.data) ? result.data : []
+      const sessions = rows.map((row) => sessionFromV2(row)).filter(Boolean)
+      const next = typeof result?.cursor?.next === 'string' ? result.cursor.next : null
+      return { sessions, next: next && sessions.length && next !== String(cursor ?? '') ? next : null }
+    }
     const query = { limit, archived: 'true', ...(roots ? { roots: 'true' } : {}), ...(cursor ? { cursor } : {}) }
     const result = await this.api('GET', '/experimental/session', { query, withHeaders: true })
     const plain = Array.isArray(result) || !isRecord(result) || !('headers' in result)
@@ -952,7 +993,11 @@ export class Bridge {
   }
 
   async mergedConfig(directory) {
-    try { return await this.api('GET', '/config', { directory }) } catch { return {} }
+    try {
+      // 2.x reads the merged config out of its per-file rows (configFromV2 deep-merges, last file wins).
+      if (this.serverGeneration() === 'v2') return configFromV2(await this.api('GET', '/api/config'))
+      return await this.api('GET', '/config', { directory })
+    } catch { return {} }
   }
 
   /** The MCP servers a folder runs: the agent's merged config, updated by this app's own edits (mcp.json). */
@@ -1062,9 +1107,16 @@ export class Bridge {
   async primaryAgent(directory, choice = null) {
     let agents
     try { agents = await this.agentList(directory) } catch (error) { this.log(`agents: ${error?.message ?? error}`); return typeof choice === 'string' && choice ? choice : 'build' }
-    const visible = agents.filter((agent) => agent.mode !== 'subagent' && agent.hidden !== true && agent.name !== 'plan')
-    if (typeof choice === 'string' && visible.some((agent) => agent.name === choice)) return choice
-    return visible[0]?.name ?? 'build'
+    const visible = agents.filter((agent) => agent.mode !== 'subagent' && agent.hidden !== true && agent.name !== 'plan' && agent.id !== 'plan')
+    // 2.x rows carry the executable key as `id` (id: 'build') beside a display `name` ('Build'): prompting the
+    // display name fails with `Agent not found: "Build"` while the id runs (measured 2.2.6,
+    // poc/opencode/probe-agent-wire.mjs). 1.x rows have only the key, as name.
+    const wire = (agent) => (typeof agent?.id === 'string' && agent.id ? agent.id : agent?.name)
+    if (typeof choice === 'string' && choice) {
+      const chosen = visible.find((agent) => agent.name === choice || agent.id === choice)
+      if (chosen) return wire(chosen)
+    }
+    return (visible[0] && wire(visible[0])) || 'build'
   }
 
   /**
@@ -1100,7 +1152,8 @@ export class Bridge {
           model: agent.model?.providerID && agent.model?.modelID ? `${agent.model.providerID}/${agent.model.modelID}` : null,
           scope: file?.scope ?? (agent.native === true && !Object.hasOwn(own, agent.name) ? 'builtin' : 'user'),
           ...(file ? { path: file.path, removable: true } : {}),
-          default: agent.name === fallback,
+          // The fallback is the executable key (2.x id), which the display name capitalizes.
+          default: agent.id === fallback || agent.name === fallback,
         }
       }),
       defaultAgent: fallback,
@@ -1332,6 +1385,9 @@ export class Bridge {
           return {}
         }
         for (const provider of providers) {
+          // 2.x removed the auth routes (the missing route answers an HTML shell with 200 — a silent
+          // no-op would claim a sign-out that never happened): credentials live with the running service.
+          if (this.serverGeneration() === 'v2') throw new RpcError(-32600, `Sign-out is managed by your running ${this.flavor.name} service. Sign out inside ${this.flavor.name} itself.`)
           try { await this.api('DELETE', `/auth/${encodeURIComponent(provider)}`, {}) } catch (error) { this.log(`sign out ${provider}: ${error?.message}`) }
         }
         // Provider state is cached per instance: idle instances reload without the credential
@@ -1497,11 +1553,14 @@ export class Bridge {
       case 'thread/compact/start': {
         const thread = await this.openThread(params.threadId)
         if (thread.busy || thread.activeTurn) throw new RpcError(-32600, 'Wait for the current turn to finish before compacting.', { codexErrorInfo: 'activeTurnNotSteerable' })
-        const model = splitModel(thread.model ?? await this.catalog.defaultId())
-        if (!model) throw new RpcError(-32000, 'No model is available to compact with.')
+        // 2.x compacts with its own route and picks nothing (no model in the payload); 1.x summarizes with the thread's model named.
+        const model = this.serverGeneration() === 'v2' ? null : splitModel(thread.model ?? await this.catalog.defaultId())
+        if (!model && this.serverGeneration() !== 'v2') throw new RpcError(-32000, 'No model is available to compact with.')
         thread.expect.push({ kind: 'compaction' })
-        void this.api('POST', `/session/${encodeURIComponent(thread.id)}/summarize`, { directory: thread.cwd, body: { providerID: model.providerID, modelID: model.modelID, auto: false }, timeout: 15 * 60000 })
-          .catch((error) => thread.failExpectation('compaction', error))
+        const compaction = this.serverGeneration() === 'v2'
+          ? this.api('POST', `/api/session/${encodeURIComponent(thread.id)}/compact`, { timeout: 15 * 60000 })
+          : this.api('POST', `/session/${encodeURIComponent(thread.id)}/summarize`, { directory: thread.cwd, body: { providerID: model.providerID, modelID: model.modelID, auto: false }, timeout: 15 * 60000 })
+        void compaction.catch((error) => thread.failExpectation('compaction', error))
         return {}
       }
       case 'turn/start': return (await this.openThread(params.threadId)).startTurn(params)
@@ -1537,6 +1596,8 @@ export class Bridge {
         // while the app showed only this one stopped. Stopping the main turn stops them all.
         if (thread?.actor || (!thread && parseActorThreadId(id))) throw new RpcError(-32600, 'MiMo can’t stop one sub-agent on its own. Stop the main turn to stop all of its sub-agents.')
         if (thread) await thread.interrupt()
+        // A thread nobody loaded: 2.x interrupts the session directly (no payload; 1.x aborts it in its folder).
+        else if (this.serverGeneration() === 'v2') await this.api('POST', `/api/session/${encodeURIComponent(id)}/interrupt`).catch(() => {})
         else await this.api('POST', `/session/${encodeURIComponent(id)}/abort`, { directory: this.store.get(id).cwd }).catch(() => {})
         return {}
       }
@@ -1588,7 +1649,15 @@ export class Bridge {
     // answer then rests on the auth store alone and marks the rest unknown, rather than reporting signed out.
     for (let attempt = 0; attempt < 2 && !providers; attempt++) {
       if (attempt) await sleep(500)
-      try { providers = await this.api('GET', '/provider', { directory: this.homeDir() }) } catch (error) { if (attempt) this.log(`account: provider list failed: ${error?.message || error}`) }
+      try {
+        // 2.x has no /provider route (it serves the HTML shell, read as unknown): the account-level
+        // answer lives at /api/provider — Provider.Info rows (what the service can build), reshaped
+        // into the {connected, all} pair below.
+        const payload = this.serverGeneration() === 'v2'
+          ? await this.api('GET', '/api/provider')
+          : await this.api('GET', '/provider', { directory: this.homeDir() })
+        providers = this.serverGeneration() === 'v2' ? providerListFromV2(payload) : payload
+      } catch (error) { if (attempt) this.log(`account: provider list failed: ${error?.message || error}`) }
     }
     const context = this.credentialContext()
     const login = this.flavor.login
@@ -1648,7 +1717,7 @@ export class Bridge {
           await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 15000)).unref?.())
           if (this.closed || this.accountRetry !== retry) return
           try {
-            await this.api('GET', '/provider', { directory: this.homeDir() })
+            await (this.serverGeneration() === 'v2' ? this.api('GET', '/api/provider') : this.api('GET', '/provider', { directory: this.homeDir() }))
             if (this.accountRetry === retry) { this.accountRetry = null; this.notify('account/updated', { authMode: null }) }
             return
           } catch {}
@@ -1670,6 +1739,9 @@ export class Bridge {
   }
 
   async loginStart(params) {
+    // 2.x removed the auth routes (the missing route answers an HTML shell with 200 — a key saved here
+    // would land nowhere): credentials live with the running service, configured inside OpenCode itself.
+    if (this.serverGeneration() === 'v2') throw new RpcError(-32600, `Sign-in is managed by your running ${this.flavor.name} service. Add provider keys inside ${this.flavor.name} itself.`)
     // An API key for one of the agent's providers (core descriptor login.apiKey: template = provider id).
     if (params.type === 'apiKey') {
       const provider = typeof params.codeDesktop?.template === 'string' && params.codeDesktop.template ? params.codeDesktop.template : null
@@ -1872,6 +1944,14 @@ export class Bridge {
     for (const name of touched) {
       this.mcpTools.invalidate(name)
       if (this.flavor.id === 'mimo') continue
+      if (this.serverGeneration() === 'v2') {
+        // 2.x has no live upsert route: the connector comes from the server's config (this overlay for a
+        // spawned server; the user's own for an attached one), so ask it to connect or drop it by name.
+        const on = Boolean(mcp.servers[name])
+        try { await this.api('POST', `/api/experimental/mcp/${encodeURIComponent(name)}/${on ? 'connect' : 'disconnect'}`, { timeout: 60000 }) }
+        catch (error) { this.log(`mcp ${name} ${on ? 'connect' : 'disconnect'}: ${error?.message}`) }
+        continue
+      }
       for (const directory of this.loadedDirectories()) {
         try {
           if (mcp.servers[name]) await this.api('POST', '/mcp', { directory, body: { name, config: mcp.servers[name] }, timeout: 60000 })
@@ -1883,6 +1963,11 @@ export class Bridge {
     for (const [name, on] of toggled ?? []) {
       this.mcpTools.invalidate(name)
       if (this.flavor.id === 'mimo') continue
+      if (this.serverGeneration() === 'v2') {
+        try { await this.api('POST', `/api/experimental/mcp/${encodeURIComponent(name)}/${on ? 'connect' : 'disconnect'}`, { timeout: 60000 }) }
+        catch (error) { this.log(`mcp ${name} ${on ? 'connect' : 'disconnect'}: ${error?.message}`) }
+        continue
+      }
       for (const directory of this.loadedDirectories()) {
         try { await this.api('POST', `/mcp/${encodeURIComponent(name)}/${on ? 'connect' : 'disconnect'}`, { directory, timeout: 60000 }) }
         catch (error) { this.log(`mcp ${name} ${on ? 'connect' : 'disconnect'} in ${directory}: ${error?.message}`) }
@@ -1895,6 +1980,18 @@ export class Bridge {
 
   async mcpReload() {
     this.mcpTools.invalidate()
+    if (this.serverGeneration() === 'v2') {
+      // 2.x reconnects by name (the experimental routes; one server-level pass, no per-folder instances).
+      for (const [name, value] of await this.mcpServers(this.homeDir())) {
+        if (value.enabled === false) continue
+        try {
+          await this.api('POST', `/api/experimental/mcp/${encodeURIComponent(name)}/disconnect`).catch(() => {})
+          await this.api('POST', `/api/experimental/mcp/${encodeURIComponent(name)}/connect`, { timeout: 60000 })
+        } catch (error) { this.log(`mcp reload ${name}: ${error?.message}`) }
+      }
+      await this.refreshMcpNames()
+      return {}
+    }
     for (const directory of this.loadedDirectories()) {
       for (const [name, value] of await this.mcpServers(directory)) {
         if (value.enabled === false) continue
@@ -1910,7 +2007,14 @@ export class Bridge {
 
   async mcpStatusList(params) {
     const directory = this.directoryFor(params)
-    const [servers, statuses] = await Promise.all([this.mcpServers(directory), this.api('GET', '/mcp', { directory }).catch(() => ({}))])
+    // 2.x lists statuses at /api/mcp (an array of rows; statusesFromV2 maps defensively — the probe
+    // machine ran zero connectors, so only self-naming rows map). 1.x answers a {name: status} record.
+    const v2 = this.serverGeneration() === 'v2'
+    const [servers, rawStatuses] = await Promise.all([
+      this.mcpServers(directory),
+      v2 ? this.api('GET', '/api/mcp').catch(() => ({})) : this.api('GET', '/mcp', { directory }).catch(() => ({})),
+    ])
+    const statuses = v2 ? statusesFromV2(rawStatuses) : rawStatuses
     this.rememberMcpNames(directory, servers.map(([name]) => name))
     const data = await Promise.all(servers.map(async ([name, config]) => {
       const status = statuses?.[name]?.status ?? (config.enabled === false ? 'disabled' : null)
@@ -1944,6 +2048,9 @@ export class Bridge {
    */
   async shareThread(params) {
     if (this.flavor.id !== 'opencode') throw new RpcError(METHOD_NOT_FOUND, `${this.flavor.name} has no share links.`)
+    // 2.x removed the share routes (measured against the 2.2.6 contract): say so instead of the
+    // generic "didn't return a link" the missing route would produce.
+    if (this.serverGeneration() === 'v2') throw new RpcError(METHOD_NOT_FOUND, `Sharing isn’t available on ${this.flavor.name} 2.x.`)
     const id = typeof params?.threadId === 'string' ? params.threadId : ''
     if (!id) throw invalidParams('threadId is required')
     const live = this.threads.get(id) ?? this.children.get(id)
@@ -1957,9 +2064,10 @@ export class Bridge {
 
   /**
    * OpenCode's "Move session" (/move): the session continues in another folder of the same project (a worktree, another
-   * checkout), POST /experimental/control-plane/move-session, with the user's uncommitted changes carried along when
-   * moveChanges is true. check: true only reports how many files have changes there ({changes}), for the app's choice.
-   * Afterwards the model is told the folder changed, as the TUI does (a noReply synthetic reminder).
+   * checkout) — 1.x over POST /experimental/control-plane/move-session, 2.x over POST /api/session/:id/move — with the
+   * user's uncommitted changes carried along when moveChanges is true (1.x only). check: true only reports how many
+   * files have changes there ({changes}), for the app's choice. Afterwards the model is told the folder changed, as
+   * the TUI does (a noReply synthetic reminder; 1.x only — a 2.x prompt always runs a turn).
    */
   async moveThread(params) {
     if (this.flavor.id !== 'opencode') throw new RpcError(METHOD_NOT_FOUND, `${this.flavor.name} can’t move a session to another folder.`)
@@ -1970,7 +2078,10 @@ export class Bridge {
     if (typeof from !== 'string' || !from) throw invalidParams('Unknown session.')
     if (params?.check === true) {
       let status = []
-      try { status = await this.api('GET', '/vcs/status', { directory: from }) } catch { status = [] }
+      // 2.x reports version-control state at /api/vcs/status (measured on 2.2.6, {data} wrapped); 1.x per folder.
+      try {
+        status = this.serverGeneration() === 'v2' ? listFromV2(await this.api('GET', '/api/vcs/status')) : await this.api('GET', '/vcs/status', { directory: from })
+      } catch { status = [] }
       return { changes: Array.isArray(status) ? status.length : 0 }
     }
     // /cd <path>: absolute, ~/…, or relative to the session's folder.
@@ -1984,16 +2095,31 @@ export class Bridge {
     try { current = fs.realpathSync(from) } catch {}
     if (destination === current) return { thread: (live ?? await this.openThread(id)).threadObject(), moved: false }
     if (live && (live.activeTurn || live.busy)) throw new RpcError(-32600, 'Wait for the current turn to finish before moving the session.')
-    try {
-      await this.api('POST', '/experimental/control-plane/move-session', { directory: from, body: { sessionID: id, destination: { directory: destination }, moveChanges: params.moveChanges === true } })
-    } catch (error) {
-      const text = String(error?.message ?? error)
-      if (/another project/i.test(text)) throw new RpcError(-32600, 'That folder belongs to another project. OpenCode can move a session only to another folder of the same project, such as a worktree.')
-      if (/apply your changes/i.test(text)) throw new RpcError(-32600, 'OpenCode couldn’t apply your changes in that folder: they may conflict with changes already there. Move without them, or clean up that folder first.')
-      throw error
+    if (this.serverGeneration() === 'v2') {
+      // 2.x moves with its own route and a bare destination (Location.PublicRef); carrying the session's
+      // uncommitted changes along (1.x control-plane moveChanges) has no 2.x equivalent. The reminder prompt
+      // the TUI posts afterwards is a 1.x noReply synthetic — 2.x prompts always run, so it is skipped here.
+      if (params.moveChanges === true) throw new RpcError(-32600, 'OpenCode 2.x can’t carry your uncommitted changes to that folder. Move without them, or clean that folder up first.')
+      try {
+        await this.api('POST', `/api/session/${encodeURIComponent(id)}/move`, { body: { directory: destination } })
+      } catch (error) {
+        const text = String(error?.message ?? error)
+        if (/another project/i.test(text)) throw new RpcError(-32600, 'That folder belongs to another project. OpenCode can move a session only to another folder of the same project, such as a worktree.')
+        throw error
+      }
+      this.log(`move reminder ${id}: skipped on 2.x (its prompts always run a turn)`)
+    } else {
+      try {
+        await this.api('POST', '/experimental/control-plane/move-session', { directory: from, body: { sessionID: id, destination: { directory: destination }, moveChanges: params.moveChanges === true } })
+      } catch (error) {
+        const text = String(error?.message ?? error)
+        if (/another project/i.test(text)) throw new RpcError(-32600, 'That folder belongs to another project. OpenCode can move a session only to another folder of the same project, such as a worktree.')
+        if (/apply your changes/i.test(text)) throw new RpcError(-32600, 'OpenCode couldn’t apply your changes in that folder: they may conflict with changes already there. Move without them, or clean up that folder first.')
+        throw error
+      }
+      await this.api('POST', `/session/${encodeURIComponent(id)}/prompt_async`, { directory: destination, body: { noReply: true, parts: [{ type: 'text', synthetic: true, text: `<system-reminder>The user has changed the current working directory to "${destination}". This is still the same project but at a possibly new location; take this into account when working with any files from now on.</system-reminder>` }] } })
+        .catch((error) => this.log(`move reminder ${id}: ${error?.message}`))
     }
-    await this.api('POST', `/session/${encodeURIComponent(id)}/prompt_async`, { directory: destination, body: { noReply: true, parts: [{ type: 'text', synthetic: true, text: `<system-reminder>The user has changed the current working directory to "${destination}". This is still the same project but at a possibly new location; take this into account when working with any files from now on.</system-reminder>` }] } })
-      .catch((error) => this.log(`move reminder ${id}: ${error?.message}`))
     this.store.update(id, { cwd: destination })
     // The live session reopens in its new folder (its events, tools and permissions follow the directory).
     if (live) this.unload(id)
@@ -2005,6 +2131,14 @@ export class Bridge {
     const directory = this.directoryFor(params)
     const name = String(params.name ?? '')
     if (!name) throw invalidParams('name is required')
+    // 2.x has no stored-sign-in route (connector auth lives in its config/OAuth): disconnect only, and say so.
+    if (this.serverGeneration() === 'v2') {
+      this.log(`mcp logout ${name}: 2.x keeps a connector's sign-in in its own config; disconnecting only`)
+      await this.api('POST', `/api/experimental/mcp/${encodeURIComponent(name)}/disconnect`).catch((error) => this.log(`mcp logout ${name}: ${error?.message}`))
+      this.mcpTools.invalidate(name)
+      await this.refreshMcpNames().catch(() => {})
+      return {}
+    }
     await this.api('DELETE', `/mcp/${encodeURIComponent(name)}/auth`, { directory })
     for (const folder of this.loadedDirectories())
       await this.api('POST', `/mcp/${encodeURIComponent(name)}/disconnect`, { directory: folder }).catch((error) => this.log(`mcp logout ${name} in ${folder}: ${error?.message}`))
@@ -2069,58 +2203,84 @@ export class Bridge {
     const cwds = Array.isArray(params.cwds) && params.cwds.length ? params.cwds : [this.directoryFor(params)]
     if (params.forceReload === true) for (const cwd of cwds) await this.reloadDirectory(cwd)
     const disabled = new Set(this.disabledSkills())
+    // 2.x lists skills and commands globally (GET /api/skill, /api/command — no ?directory): one fetch
+    // shared by every cwd asked. Its skill rows name a `path`, not a `location` (measured 2.2.6).
+    let shared = null
+    if (this.serverGeneration() === 'v2') {
+      try {
+        const [rawSkills, rawCommands] = await Promise.all([this.api('GET', '/api/skill'), this.api('GET', '/api/command')])
+        shared = {
+          skills: listFromV2(rawSkills).map((row) => isRecord(row) ? { ...row, location: typeof row.path === 'string' ? row.path : '' } : row),
+          commands: listFromV2(rawCommands),
+        }
+      } catch (error) { shared = { skills: [], commands: [], failed: error?.message || String(error) } }
+    }
     const data = []
     for (const cwd of cwds) {
       const skills = []
       const errors = []
+      if (shared?.failed) errors.push({ path: cwd, message: shared.failed })
       try {
-        for (const skill of await this.api('GET', '/skill', { directory: cwd })) {
-          const location = typeof skill.location === 'string' ? skill.location : ''
-          // Compose-only skills: the thread's agents cannot load them, so they are not offered (nor the user's own).
-          if (this.hiddenSkill(String(skill.name ?? ''), location)) continue
-          const builtIn = !path.isAbsolute(location) || location.includes(`${path.sep}builtin_skills${path.sep}`)
-          const file = path.isAbsolute(location) ? location : `builtin:${skill.name}`
-          skills.push({
-            name: skill.name, description: skill.description ?? '', shortDescription: (skill.description ?? '').split('\n')[0].slice(0, 160),
-            interface: { displayName: skill.name, shortDescription: (skill.description ?? '').split('\n')[0].slice(0, 160) },
-            path: file, scope: builtIn ? 'system' : location.startsWith(cwd + path.sep) ? 'repo' : 'user', enabled: !disabled.has(skill.name), pluginId: null,
-          })
+        for (const skill of shared ? shared.skills : await this.api('GET', '/skill', { directory: cwd })) {
+          const entry = this.skillEntry(skill, cwd, disabled)
+          if (entry) skills.push(entry)
         }
       } catch (error) { errors.push({ path: cwd, message: error?.message || String(error) }) }
-      // The agent's own slash commands (init, review, custom commands, MCP prompts): /name runs them. A command the
-      // user wrote (a command/<name>.md in a config folder, or opencode.json `command.<name>`) is theirs or the
-      // repository's, with its file as the path; an MCP prompt is credited to its connector; only the agent's own
-      // built-ins are the core's. Each row carries the prompt template, which the detail shows (customize skill-file).
       try {
-        for (const command of await this.api('GET', '/command', { directory: cwd })) {
-          // A skill's own command row (source 'skill': /name loads the skill) is the skill row above, or a hidden skill.
-          if (!command?.name || command.source === 'skill') continue
-          const shadowed = skills.find((skill) => skill.name === command.name && skill.userInvocable !== false)
-          // An older agent names no source: the skill row stands for the command of its name.
-          if (shadowed && command.source === undefined) continue
-          // A real command wins over a skill of its name, as the agent's own /name does (command/index.ts lists skills
-          // only under names no command took: MiMo's deep-research command, not its deep-research skill). The skill
-          // stays in Customize, for the model to load (its Trigger reads "Auto"), out of the slash list.
-          if (shadowed) Object.assign(shadowed, { userInvocable: false, modelInvocable: shadowed.enabled })
-          const origin = this.commandOrigin(command, cwd)
-          skills.push({
-            name: command.name, description: command.description ?? '', shortDescription: (command.description ?? '').slice(0, 160),
-            interface: { displayName: command.name, shortDescription: (command.description ?? '').slice(0, 160) },
-            path: origin.path, scope: origin.scope, enabled: true, pluginId: null, userInvocable: true, modelInvocable: false, toggleable: false,
-            ...(origin.codeDesktop ? { codeDesktop: origin.codeDesktop } : {}),
-            ...(commandHint(command.hints) ? { argumentHint: commandHint(command.hints) } : {}),
-            // MiMo localizes its built-in commands' descriptions on the client (tui/i18n/slash-command.ts BUILTIN), so the
-            // app shows its own translation for this key and falls back to the agent's English text.
-            ...(this.flavor.id === 'mimo' && MIMO_BUILTIN_COMMANDS.has(command.name) && command.source !== 'mcp' ? { localizationKey: `mimo.slash.${command.name}` } : {}),
-            // A command that runs MiMo's workflow tool (its deep-research command: workflow({operation: 'run', …})) needs
-            // the tool, which a thread offers only with Dynamic workflows on MiMo's own engine (rules()).
-            ...(this.commandNeedsWorkflowTool(command) ? { requiresWorkflowTool: true } : {}),
-          })
+        for (const command of shared ? shared.commands : await this.api('GET', '/command', { directory: cwd })) {
+          const entry = this.commandEntry(command, cwd, skills)
+          if (entry) skills.push(entry)
         }
       } catch {}
       data.push({ cwd, skills, errors })
     }
     return { data }
+  }
+
+  /** GET /skill row → the app's skill row (null: a hidden skill). Shared by both generations' listings. */
+  skillEntry(skill, cwd, disabled) {
+    const location = typeof skill.location === 'string' ? skill.location : ''
+    // Compose-only skills: the thread's agents cannot load them, so they are not offered (nor the user's own).
+    if (this.hiddenSkill(String(skill.name ?? ''), location)) return null
+    const builtIn = !path.isAbsolute(location) || location.includes(`${path.sep}builtin_skills${path.sep}`)
+    const file = path.isAbsolute(location) ? location : `builtin:${skill.name}`
+    return {
+      name: skill.name, description: skill.description ?? '', shortDescription: (skill.description ?? '').split('\n')[0].slice(0, 160),
+      interface: { displayName: skill.name, shortDescription: (skill.description ?? '').split('\n')[0].slice(0, 160) },
+      path: file, scope: builtIn ? 'system' : location.startsWith(cwd + path.sep) ? 'repo' : 'user', enabled: !disabled.has(skill.name), pluginId: null,
+    }
+  }
+
+  /**
+   * The agent's own slash commands (init, review, custom commands, MCP prompts): /name runs them. A command the
+   * user wrote (a command/<name>.md in a config folder, or opencode.json `command.<name>`) is theirs or the
+   * repository's, with its file as the path; an MCP prompt is credited to its connector; only the agent's own
+   * built-ins are the core's. Each row carries the prompt template, which the detail shows (customize skill-file).
+   */
+  commandEntry(command, cwd, skills) {
+    // A skill's own command row (source 'skill': /name loads the skill) is the skill row above, or a hidden skill.
+    if (!command?.name || command.source === 'skill') return null
+    const shadowed = skills.find((skill) => skill.name === command.name && skill.userInvocable !== false)
+    // An older agent names no source: the skill row stands for the command of its name.
+    if (shadowed && command.source === undefined) return null
+    // A real command wins over a skill of its name, as the agent's own /name does (command/index.ts lists skills
+    // only under names no command took: MiMo's deep-research command, not its deep-research skill). The skill
+    // stays in Customize, for the model to load (its Trigger reads "Auto"), out of the slash list.
+    if (shadowed) Object.assign(shadowed, { userInvocable: false, modelInvocable: shadowed.enabled })
+    const origin = this.commandOrigin(command, cwd)
+    return {
+      name: command.name, description: command.description ?? '', shortDescription: (command.description ?? '').slice(0, 160),
+      interface: { displayName: command.name, shortDescription: (command.description ?? '').slice(0, 160) },
+      path: origin.path, scope: origin.scope, enabled: true, pluginId: null, userInvocable: true, modelInvocable: false, toggleable: false,
+      ...(origin.codeDesktop ? { codeDesktop: origin.codeDesktop } : {}),
+      ...(commandHint(command.hints) ? { argumentHint: commandHint(command.hints) } : {}),
+      // MiMo localizes its built-in commands' descriptions on the client (tui/i18n/slash-command.ts BUILTIN), so the
+      // app shows its own translation for this key and falls back to the agent's English text.
+      ...(this.flavor.id === 'mimo' && MIMO_BUILTIN_COMMANDS.has(command.name) && command.source !== 'mcp' ? { localizationKey: `mimo.slash.${command.name}` } : {}),
+      // A command that runs MiMo's workflow tool (its deep-research command: workflow({operation: 'run', …})) needs
+      // the tool, which a thread offers only with Dynamic workflows on MiMo's own engine (rules()).
+      ...(this.commandNeedsWorkflowTool(command) ? { requiresWorkflowTool: true } : {}),
+    }
   }
 
   /** Whether a GET /command entry's template calls MiMo's `workflow` tool (MiMo only: OpenCode has no such tool). */
@@ -2491,7 +2651,10 @@ export class Bridge {
       if (turns[index].status === 'inProgress') throw invalidParams('The turn to fork through is still running.')
       messageID = turns[index + 1]?.id
     }
-    const info = await this.api('POST', `/session/${encodeURIComponent(source.id)}/fork`, { directory: source.cwd, body: messageID ? { messageID } : {} })
+    const info = this.serverGeneration() === 'v2'
+      ? sessionFromV2(await this.api('POST', `/api/session/${encodeURIComponent(source.id)}/fork`, { body: messageID ? { before: messageID } : {} }), source.cwd)
+      : await this.api('POST', `/session/${encodeURIComponent(source.id)}/fork`, { directory: source.cwd, body: messageID ? { messageID } : {} })
+    if (!info || typeof info.id !== 'string' || !info.id) throw new RpcError(-32000, `${this.flavor.name} did not return the forked session.`)
     const meta = this.store.get(source.id)
     this.store.update(info.id, { cwd: info.directory ?? source.cwd, forkedFrom: source.id, lastActivity: Date.now(), preview: meta.preview, permission: meta.permission, tools: meta.tools, custom: meta.custom })
     const thread = await this.openThread(info.id)
@@ -2513,6 +2676,8 @@ export class Bridge {
     // revert.ts) puts back every file the later turns patched from its snapshots and hides those messages; OpenCode
     // removes them at the next prompt (cleanup), and until then its /redo (unrevert) can bring both back.
     if (params.codeDesktop?.restoreFiles === true && later.length) {
+      // 2.x removed the revert route (measured against the 2.2.6 contract): history-only rewind still works below.
+      if (this.serverGeneration() === 'v2') throw new RpcError(-32600, 'Rewind with file restore isn’t available on this OpenCode version. Rewind without restoring files works — your local file changes remain.')
       const info = await this.api('POST', `/session/${encodeURIComponent(thread.id)}/revert`, { directory: thread.cwd, body: { messageID: later[0].info.id } })
       if (info && typeof info === 'object') { thread.info = info; thread.projector.revert = info.revert ?? null }
       await thread.reload()
@@ -2521,7 +2686,8 @@ export class Bridge {
     // History only (Codex semantics; the app says "Local file changes remain"): delete the messages.
     const doomed = later.map((entry) => entry.info.id).reverse()
     for (const id of doomed) {
-      await this.api('DELETE', `/session/${encodeURIComponent(thread.id)}/message/${encodeURIComponent(id)}`, { directory: thread.cwd })
+      if (this.serverGeneration() === 'v2') await this.api('DELETE', `/api/session/${encodeURIComponent(thread.id)}/message/${encodeURIComponent(id)}`)
+      else await this.api('DELETE', `/session/${encodeURIComponent(thread.id)}/message/${encodeURIComponent(id)}`, { directory: thread.cwd })
       thread.projector.removeMessage(id)
     }
     await thread.reload()
@@ -2529,6 +2695,9 @@ export class Bridge {
   }
 
   async sideQuestion(params) {
+    // 2.x has no deny-all ruleset for the fork's copy (the free tier turns deny into ask, which nobody
+    // answers) and no ask route: a side question would hang. Refused instead of hanging.
+    if (this.serverGeneration() === 'v2') throw new RpcError(-32600, `Side questions aren’t available on ${this.flavor.name} 2.x yet.`)
     const id = this.requireId(params.threadId)
     const question = typeof params.question === 'string' ? params.question.trim() : ''
     if (!question) throw invalidParams('question is required')
@@ -2963,9 +3132,14 @@ export class LiveThread {
     if (workflows.size) await this.refreshWorkflowRuns()
     let status = null
     if (!this.actor) {
-      // 2.x has no /session/status route: an execution seen live (and not ended) says busy — a bridge that
-      // (re)started mid-turn misses it and reads the turn as idle until its next event (stage C limitation).
-      if (this.bridge.serverGeneration() === 'v2') status = this.bridge.v2.live(this.sessionID) ? { type: 'busy' } : null
+      // 2.x has no /session/status route: /api/session/active is the server's own busy set (survives a
+      // bridge restart, stage C's gap), and an execution seen live here (and not ended) answers when the
+      // route doesn't.
+      if (this.bridge.serverGeneration() === 'v2') {
+        let active = null
+        try { active = unwrap(await this.bridge.api('GET', '/api/session/active')) } catch {}
+        status = (isRecord(active) && active[this.sessionID] != null) || this.bridge.v2.live(this.sessionID) ? { type: 'busy' } : null
+      }
       else { try { status = (await this.bridge.api('GET', '/session/status', { directory: this.cwd }))?.[this.id] } catch {} }
     }
     const busy = this.actor ? this.busy : status?.type === 'busy' || status?.type === 'retry'

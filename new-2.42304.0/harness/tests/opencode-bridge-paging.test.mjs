@@ -17,6 +17,7 @@ test.after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, for
 function bridgeFor(flavor = 'opencode', api = async () => { throw new Error('no server') }) {
   const home = tmp()
   const bridge = new Bridge({ flavor: FLAVORS[flavor], binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, XDG_DATA_HOME: path.join(home, 'data') }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const notes = []
   bridge.notify = (method, params) => notes.push({ method, params })
   const calls = []

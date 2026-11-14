@@ -34,6 +34,7 @@ const FREE_LIMIT = {
 function bridgeFor(routes = [], generation = 'v2') {
   const home = tmp()
   const bridge = new Bridge({ flavor: FLAVORS.opencode, binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, XDG_DATA_HOME: path.join(home, 'data') }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   bridge.server = { apiGeneration: generation } // serverGeneration() reads this; a real AgentServer.probe sets it
   const notes = []
   bridge.notify = (method, params) => notes.push({ method, params })

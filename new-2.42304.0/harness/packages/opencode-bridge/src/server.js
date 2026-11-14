@@ -16,8 +16,10 @@
  */
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
+import path from 'node:path'
 import { envName } from './flavor.js'
 import { bridgeWatch, killTree, platformSpawn } from './win-process.js'
 
@@ -32,6 +34,29 @@ export class AgentHttpError extends Error {
     this.status = status
     this.body = body
   }
+}
+
+/**
+ * Where a running `opencode serve --service` published itself (2.x service
+ * mode writes url + Basic password there; measured on 2.2.6): XDG_STATE_HOME
+ * (default ~/.local/state) first, then XDG_CONFIG_HOME (default ~/.config).
+ * Only the opencode flavor runs a service like this; mimo has none. The
+ * password is returned to the caller and must never be logged or committed.
+ */
+export function readServiceRegistration(flavor, home = os.homedir()) {
+  if (flavor?.id !== 'opencode' || !flavor.attachService) return null
+  const state = process.env.XDG_STATE_HOME || path.join(home, '.local', 'state')
+  const config = process.env.XDG_CONFIG_HOME || path.join(home, '.config')
+  for (const file of [path.join(state, flavor.dataDir, 'service.json'), path.join(config, flavor.dataDir, 'service.json')]) {
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8'))
+      const url = typeof parsed.url === 'string' && /^https?:\/\//i.test(parsed.url) ? parsed.url : null
+      const password = typeof parsed.password === 'string' && parsed.password ? parsed.password : null
+      if (!url || !password) continue
+      return { url, password, username: typeof parsed.username === 'string' && parsed.username ? parsed.username : 'opencode' }
+    } catch {}
+  }
+  return null
 }
 
 /** A free loopback TCP port. */
@@ -83,6 +108,10 @@ export class AgentServer {
     this.restarts = 0
     this.stopped = false
     this.stderr = []
+    // Attach-first: true when this server is the user's own running service
+    // (attach()) rather than a child this class spawned. Nothing is ever
+    // restarted or killed over it — its death surfaces as request errors.
+    this.attached = false
   }
 
   get auth() {
@@ -92,9 +121,41 @@ export class AgentServer {
   /** Start once; concurrent callers share the start. */
   start() {
     if (this.stopped) return Promise.reject(new Error(`${this.flavor.name} stopped.`))
+    if (this.attached) return Promise.resolve(this)
     if (this.child && this.url) return Promise.resolve(this)
     this.starting ??= this.spawn().finally(() => { this.starting = null })
     return this.starting
+  }
+
+  /**
+   * Attach-first (stage D): adopt the user's already-running service instead
+   * of spawning a private one. Its registration (readServiceRegistration)
+   * carries the URL and the Basic password; probing it here identifies the API
+   * generation the way a spawn's health check would. State is only kept once
+   * the probe answered, so a failed attach leaves a clean server for the
+   * spawn fallback. The credentials are never logged.
+   * @param {{ url: string, username?: string, password: string }} registration
+   */
+  async attach(registration) {
+    if (this.child) throw new Error(`${this.flavor.name} already runs as this bridge's own server.`)
+    if (!registration || typeof registration.url !== 'string' || !/^https?:\/\//i.test(registration.url)) throw new Error('The service registration has no URL.')
+    if (typeof registration.password !== 'string' || !registration.password) throw new Error('The service registration has no password.')
+    const previous = { username: this.username, password: this.password, url: this.url, version: this.version, apiGeneration: this.apiGeneration }
+    this.username = typeof registration.username === 'string' && registration.username ? registration.username : 'opencode'
+    this.password = registration.password
+    this.url = registration.url.replace(/\/+$/, '')
+    try {
+      const health = await this.probe(this.url)
+      if (!health) throw new Error('The service did not answer its health probe.')
+      this.version = health.version
+      this.apiGeneration = health.api
+      this.attached = true
+      this.restarts = 0
+      return this
+    } catch (error) {
+      Object.assign(this, previous)
+      throw error
+    }
   }
 
   async spawn() {
@@ -227,6 +288,10 @@ export class AgentServer {
   /** Ensure a running server, restarting a dead one a bounded number of times. */
   async ready() {
     if (this.child && this.url) return this
+    // The user's own service: never restarted or killed from here. When it
+    // dies, requests fail with fetch errors and the event loop keeps
+    // reconnecting until it is back (or the bridge stops).
+    if (this.attached && this.url) return this
     if (this.restarts >= MAX_RESTARTS && !this.starting) throw new Error(`${this.flavor.name} keeps exiting: ${this.stderr.join('').slice(-500)}`)
     // A restart only counts once the server had been detected up (either generation).
     if (!this.starting && this.apiGeneration !== null) this.restarts++

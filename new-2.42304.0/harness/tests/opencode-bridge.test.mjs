@@ -745,6 +745,7 @@ test('initialize capabilities match the descriptors\' implies', async () => {
 function accountBridge(flavor, providers) {
   const home = tmp()
   const bridge = new Bridge({ flavor: FLAVORS[flavor], binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, XDG_DATA_HOME: path.join(home, 'data') }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const notes = []
   bridge.notify = (method, params) => notes.push({ method, params })
   bridge.api = async (method, route) => {
@@ -805,6 +806,7 @@ test('capabilities report the side questions every flavor answers', () => {
 function grantThread() {
   const home = tmp()
   const bridge = new Bridge({ flavor: FLAVORS.opencode, binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, XDG_DATA_HOME: path.join(home, 'data') }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const replies = []
   bridge.notify = () => {}
   bridge.api = async (method, route, options) => { if (method === 'POST' && /\/reply$/.test(route)) replies.push({ route, ...options?.body }); return {} }
@@ -922,6 +924,7 @@ test('OpenCode LSP errors after an edit ride on the fileChange item (codeDesktop
 function stubBridge(flavor, handler) {
   const home = tmp()
   const bridge = new Bridge({ flavor: FLAVORS[flavor], binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, XDG_DATA_HOME: path.join(home, 'data') }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const calls = []
   bridge.notify = () => {}
   bridge.api = async (method, route, options) => { calls.push({ method, route, ...options }); return handler(method, route, options) }

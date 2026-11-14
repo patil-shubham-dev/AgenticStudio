@@ -140,6 +140,7 @@ function mimoThread({ config = {}, skills = [] } = {}) {
   const home = tmp()
   const env = { HOME: home, XDG_DATA_HOME: path.join(home, 'data') }
   const bridge = new Bridge({ flavor: MIMO, binary: '', stateDir: path.join(home, 'state'), env, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const patches = []
   bridge.notify = () => {}
   bridge.api = async (method, route, options) => {

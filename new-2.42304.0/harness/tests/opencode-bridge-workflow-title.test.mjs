@@ -17,6 +17,7 @@ function stub(flavor, clientName) {
   const cwd = path.join(home, 'w')
   fs.mkdirSync(cwd)
   const bridge = new Bridge({ flavor: FLAVORS[flavor], binary: '', stateDir: path.join(home, 'state'), env: { HOME: home }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const calls = []
   let next = 0
   bridge.notify = () => {}

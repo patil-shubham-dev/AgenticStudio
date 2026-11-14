@@ -18,6 +18,7 @@ function bridgeFor(flavor, api) {
   const home = tmp()
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_CACHE_HOME: path.join(home, '.cache'), XDG_DATA_HOME: path.join(home, 'data') }
   const bridge = new Bridge({ flavor: FLAVORS[flavor], binary: '', stateDir: path.join(home, 'state'), env, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   bridge.notify = () => {}
   const calls = []
   bridge.api = async (method, route, options = {}) => { calls.push({ method, route, ...options }); return api(method, route, options, home) }
@@ -129,6 +130,7 @@ test('plugin/read shows the hooks and the tools the agent lists for a plugin (lo
 function planThread(flavor) {
   const home = tmp()
   const bridge = new Bridge({ flavor: FLAVORS[flavor], binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, XDG_DATA_HOME: path.join(home, 'data') }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const replies = []
   bridge.notify = () => {}
   bridge.api = async (method, route, options) => { if (method === 'POST' && /\/(reply|reject)$/.test(route)) replies.push({ route, ...options?.body }); return {} }

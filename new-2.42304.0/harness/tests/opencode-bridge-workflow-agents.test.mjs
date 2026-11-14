@@ -70,6 +70,7 @@ function bridgeFor(flavor, clientName, { appTools = false } = {}) {
   const env = { HOME: home, XDG_DATA_HOME: path.join(home, 'data') }
   if (appTools) Object.assign(env, { CODE_DESKTOP_AGENT_TOOLS_SERVER: JSON.stringify({ name: 'code_desktop', command: '/bin/true', args: [] }), CODE_DESKTOP_AGENT_TOOLS_SOCKET: '/tmp/x/s', CODE_DESKTOP_AGENT_TOOLS_TOKEN: 't' })
   const bridge = new Bridge({ flavor: FLAVORS[flavor], binary: '', stateDir: path.join(home, 'state'), env, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const calls = []
   const patches = []
   let next = 0

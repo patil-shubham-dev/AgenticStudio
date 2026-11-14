@@ -98,6 +98,7 @@ test('MiMo workflow counters (no structure): no 64 cap, no phase guessed, starte
 function bridgeFor(api) {
   const home = tmp()
   const bridge = new Bridge({ flavor: FLAVORS.mimo, binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, XDG_DATA_HOME: path.join(home, 'data') }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const calls = []
   bridge.notify = () => {}
   bridge.api = async (method, route, options = {}) => { calls.push({ method, route }); return api(method, route, options) }

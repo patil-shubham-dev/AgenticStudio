@@ -24,6 +24,11 @@ export const FLAVORS = Object.freeze({
     envPrefix: 'OPENCODE',
     configFile: 'opencode.json',
     dataDir: 'opencode',
+    // Attach-first (stage D): a running `opencode serve --service` writes its URL and Basic password to
+    // service.json (server.js readServiceRegistration); the bridge adopts that service instead of spawning
+    // its own — the free-model quota lives in the account's service state, so a private server could not
+    // use it (OpenCode-Integration.md §14.2). Attach failure falls back to the private spawn below.
+    attachService: true,
     // The provider account/login/start signs in to (ChatGPT Pro/Plus OAuth: browser, headless).
     login: Object.freeze({ provider: 'openai', browser: 0, headless: 1, label: 'ChatGPT Pro/Plus' }),
     // Providers the agent ships with a public key (OpenCode Zen's free models): usable without

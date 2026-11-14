@@ -112,6 +112,74 @@ export function sessionFromV2(info, directory) {
   return resolved ? { ...data, directory: resolved } : data
 }
 
+/** A 2.x list endpoint's rows, whether the body came bare or inside the {data} envelope. */
+export function listFromV2(payload) {
+  const data = unwrap(payload)
+  return Array.isArray(data) ? data : []
+}
+
+/**
+ * 2.x GET /api/config rows → the 1.x merged config object: an array of
+ * {type, path, info} read on the live 2.2.6 service, one entry per config
+ * file (user, project, …). They are deep-merged in list order, last file
+ * wins — the order the service reads them in is unmeasured; the E2E prints
+ * the entry types it saw. A 1.x /config answer (one object) passes through.
+ */
+export function configFromV2(payload) {
+  const data = unwrap(payload)
+  if (isRecord(data)) return data
+  const out = {}
+  for (const row of Array.isArray(data) ? data : []) {
+    if (!isRecord(row) || !isRecord(row.info)) continue
+    mergeInto(out, row.info)
+  }
+  return out
+}
+
+/** Deep-merge source over target (objects recurse, everything else replaces — last file wins). */
+function mergeInto(target, source) {
+  for (const [key, value] of Object.entries(source)) {
+    target[key] = isRecord(value) && isRecord(target[key]) ? mergeInto(target[key], value) : value
+  }
+  return target
+}
+
+/**
+ * 2.x GET /api/mcp rows → the {name: {status, error}} record the 1.x status
+ * list reads beside. The row shape was not measurable on the probe machine
+ * (its service ran zero connectors), so only rows that name themselves map —
+ * anything else leaves the status empty and the config's enabled flag speaks.
+ */
+export function statusesFromV2(payload) {
+  const rows = listFromV2(payload)
+  const out = {}
+  for (const row of rows) {
+    if (!isRecord(row) || typeof row.name !== 'string' || !row.name) continue
+    out[row.name] = {
+      ...(typeof row.status === 'string' ? { status: row.status } : {}),
+      ...(typeof row.error === 'string' ? { error: row.error } : {}),
+    }
+  }
+  return out
+}
+
+/**
+ * 2.x GET /api/provider rows (Provider.Info: what the service can build —
+ * id, name, activation, package; no credential fields) → the 1.x
+ * {connected, all} readAccount consumes. 1.x lists a provider as connected
+ * whenever the agent can build it, which is exactly what 2.x "active" means,
+ * so every row maps to both: credentialOf then tells account (a stored
+ * credential), free tier (a flavor.freeProviders id), or a keyless provider
+ * ('none' — needs no sign-in, like 1.x's) apart.
+ */
+export function providerListFromV2(payload) {
+  const rows = listFromV2(payload).filter((row) => isRecord(row) && typeof row.id === 'string' && row.id)
+  return {
+    connected: rows.map((row) => row.id),
+    all: rows.map((row) => ({ ...row, ...(typeof row.name === 'string' && row.name ? {} : { name: row.id }) })),
+  }
+}
+
 /**
  * 2.x message listing → the [{info, parts}] entries projector.load reads. The
  * 2.x row is flat and says things the 1.x projection needs said otherwise,

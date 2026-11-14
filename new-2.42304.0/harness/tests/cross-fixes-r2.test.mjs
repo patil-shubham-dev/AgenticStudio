@@ -39,6 +39,7 @@ test('ZCode: a steered message carries the client\'s clientUserMessageId back on
 function bridgeFor(flavor = 'opencode', api = async () => { throw new Error('no server') }) {
   const home = tmp('xfix-ocb-')
   const bridge = new Bridge({ flavor: FLAVORS[flavor], binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, XDG_DATA_HOME: path.join(home, 'data') }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   bridge.notify = () => {}
   const calls = []
   bridge.api = async (method, route, options = {}) => { calls.push({ method, route, ...options }); return api(method, route, options) }

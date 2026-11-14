@@ -61,6 +61,7 @@ for (const flavor of ['opencode', 'mimo']) {
 function liveThread(env) {
   const home = tmp()
   const bridge = new Bridge({ flavor: FLAVORS.opencode, binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, ...env }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const replies = []
   bridge.notify = () => {}
   bridge.api = async (method, route, options) => {

@@ -1,0 +1,7 @@
+﻿page1 {"count":3,"withParent":1,"locations":2,"cursorNextKind":"string:120chars","cursorPreviousKind":"string:126chars"}
+page2 {"count":3,"withParent":3,"locations":1,"cursorNextKind":"string:120chars","cursorPreviousKind":"string:126chars"}
+page1Γê⌐page2 ids: 0
+page3 {"count":3,"withParent":1,"locations":3,"cursorNextKind":"string:120chars","cursorPreviousKind":"string:126chars"}
+/api/session?limit=2&roots=true {"count":2,"withParent":1,"locations":1,"cursorNextKind":"string:120chars","cursorPreviousKind":"string:126chars"} 200
+/api/session?limit=2&archived=true {"count":0,"withParent":0,"locations":0,"cursorNextKind":"null","cursorPreviousKind":"null"} 200
+/api/session?limit=2&order=asc {"count":2,"withParent":0,"locations":1,"cursorNextKind":"string:139chars","cursorPreviousKind":"string:144chars"} 200

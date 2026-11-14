@@ -1,0 +1,59 @@
+﻿{
+  "at": "2026-11-14T05:44:20.517Z",
+  "version": "2.2.6",
+  "sse": {
+    "status": 200,
+    "foreignTypes": [
+      "server.connected"
+    ]
+  },
+  "cases": {
+    "Build": {
+      "agentRoute": {
+        "status": 204,
+        "bodyKind": "string"
+      },
+      "promptRoute": {
+        "status": 200,
+        "bodyKind": "data"
+      },
+      "streamAfterPrompt": [
+        {
+          "type": "session.execution.started"
+        },
+        {
+          "type": "session.execution.failed",
+          "error": "Agent not found: \"Build\""
+        }
+      ],
+      "completed": false,
+      "sawError": true
+    },
+    "build": {
+      "agentRoute": {
+        "status": 204,
+        "bodyKind": "string"
+      },
+      "promptRoute": {
+        "status": 200,
+        "bodyKind": "data"
+      },
+      "streamAfterPrompt": [
+        {
+          "type": "session.execution.started"
+        },
+        {
+          "type": "session.execution.succeeded"
+        }
+      ],
+      "completed": false,
+      "sawError": false
+    }
+  },
+  "scratchKey": "39c036c3c216",
+  "modelRoute": {
+    "status": 204,
+    "bodyKind": "string"
+  },
+  "events": []
+}

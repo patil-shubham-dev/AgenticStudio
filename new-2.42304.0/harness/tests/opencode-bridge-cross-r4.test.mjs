@@ -15,6 +15,7 @@ test.after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, for
 function bridgeFor(flavor) {
   const home = tmp()
   const bridge = new Bridge({ flavor: FLAVORS[flavor], binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, 'data') }, input: new PassThrough(), output: new PassThrough() })
+  bridge.serviceRegistration = () => null // stage D attach-first: a test bridge must never adopt the user's real service
   const calls = []
   bridge.api = async (method, route, options = {}) => {
     calls.push({ method, route, body: options.body ?? null, directory: options.directory ?? null })
