@@ -11,6 +11,11 @@ parallel inventory passes covered `app/` (feature surface) and `harness/`
 (provider architecture); the Git/upstream analysis and environment checks were done
 directly. Everything marked **verified** was read in code; inferences are labeled.
 
+> **P0 update (2026-11-14):** the environment is no longer static-only. `npm ci`
+> ran from the committed lockfiles, both suites ran, the app was built and
+> launched, and the OpenCode core was driven through the real UI. Sections 2, 5.3,
+> 6 and 7 below were updated with the measured results.
+
 ---
 
 ## 1. Executive summary
@@ -50,13 +55,20 @@ What is genuinely missing or broken is concentrated in four areas:
 
 ## 2. Environment and build state (verified on this machine)
 
+> Post-P0 state: installs are done from the committed lockfiles (`npm ci` in
+> `app/`, `harness/`, `tools/`, all exit 0, no version changes) and both suites
+> plus the build/launch paths were exercised. The table records the measured
+> post-install state; the audit's original "never installed / never run" findings
+> are superseded.
+
 | Fact | Evidence | Consequence |
 |---|---|---|
-| `reference/` is absent (repo root and under `new-2.42304.0/`) | `Test-Path` checks | `prepare:ui` / `vite build` / the `extract-*.mjs` generators cannot run in-repo; `src/generated/` must be treated as frozen, and packaging needs the `reference/` assets restored or substituted |
-| No `node_modules` in `app/` or `harness/` | filesystem check | DeepSeek builtin core cannot start (`bin/codex-app-server.mjs` imports `@deepseek-ai/dsh-app-boot` etc.); 29/90 harness test files crash at import (`@deepseek-ai/*` ×26, `undici` ×3, `zod` ×1) |
-| DeepSeek core deps = 33 `file:vendor-packages/*.tgz` refs (67 tarballs, 34 distinct packages) + registry packages (`@deepseek-ai/dsh@0.2.0-rc.2`, 4 experimental packages, `pnpm`) | `harness/package.json` | `npm install` in `harness/` needs network for the registry packages; the vendor tarballs unpack locally. No way around the install — verified by import analysis |
-| Packaged Windows build exists: v0.2.187, bundles `app.asar` (48 MB) **plus `harness/` inside `resources/`** | `OpenClaude Desktop-win32-x64/` | A packaging pipeline produced a Windows x64 build upstream, but the shipped exe predates v0.4.0 content, the windows-beta sync and all 15 of our commits — stale vs source |
-| Harness suite (the 61 files that can run): 622 tests / 529 pass / 88 fail / 5 skipped; 65 new OpenCode stage tests all green; the 12 bridge-surface failures are baseline-enumerated | full-suite run at Stage D (`c28c5e0`) | Test-health baseline is established; the ±1 flake class (ACP "timed out waiting for a notification") is documented and passes in isolation |
+| `reference/` is absent (repo root and under `new-2.42304.0/`) | `Test-Path` checks | `prepare:ui` / `npm run build` / the `extract-*.mjs` generators still cannot run in-repo; `src/generated/` stays frozen. `prepare:ui`'s two `public/` outputs (`public/assets/v1` + `public/reference`, 33 files / 3,142,452 bytes) were restored on this workstation from the packaged build's `app.asar` — byte copies of the same snapshot inputs, gitignored. That is a local repair, not a repo change: a fresh clone still needs `reference/`. |
+| `node_modules` installed in `app/`, `harness/`, `tools/` with `npm ci` from the committed lockfiles (no version changes) | install logs | npm 11.20 gates lifecycle scripts behind `allowScripts`: electron's binary download and the harness natives (koffi, node-pty, tree-sitter-bash) were skipped until explicitly approved/rebuilt. Harness approvals are now recorded in `harness/package.json`; electron was restored with its own `install.js`. A fresh `npm ci` in `app/` needs the same electron repair until `app/package.json` records it (P4). |
+| Build: `npm run prepare:ui` still fails (no `reference/`), but `vite build` **works on Windows** once `public/` is restored — after normalizing a Windows-only path bug in `vite.config.js` (proven with a temporary config copy) | build log: `[plugin emit-highlight-evidence] Error: Both syntax worker production graphs must be observed`; normalized-temp-config build exit 0 with complete `dist/` (`highlight-build.json`, `word-diff-build.json`, `response-math-build.json`, `dist/reference`) | Real repo bug, not an environment artifact: lines 25/29 compare `path.relative()` results (backslashes on Windows) with POSIX module ids, so the worker-graph recorder never matches. A separator-normalizing helper plus a regression test is the fix (P1 item 0). |
+| Harness suite: **847 tests / 771 pass / 70 fail / 6 skipped** (post-install, `npm test`) | `%TEMP%\p0-harness-test.txt` | 29 previously import-crashing files now run (the earlier 622/529/88 baseline covered only the 61 importable files). The 70 failures are environment classes — Windows symlink EPERM/ENOENT (10), `spawn EFTYPE` (6), `ERR_UNSUPPORTED_ESM_URL_SCHEME` (3, a genuine Windows code bug), `listen EACCES` (2), macOS Seatbelt/POSIX-signal expectations, missing agent CLIs (Gemini/Kimi/Qwen/ZCode), ~30 assertions in those areas — plus one file-level crash (`bash-description-fallback.test.mjs`, TypeError line 14). The OpenCode bridge surface is green except two POSIX-class cases; the Windows-specific "no Seatbelt shell wrapper and no SHELL override on Windows" case passes. |
+| App suite: **5,963 tests / 4,978 pass / 908 fail / 13 cancelled / 64 skipped** (714 files, `--test-concurrency=1 --test-timeout=60000`, 62.9 min, exit 1) | `%TEMP%\p0-app-test-60s.txt` (UTF-16LE; UTF-8 copy `…-60s-utf8.txt`) | First measured app baseline on this machine. Failures are dominated by missing inputs (**310** tests: `reference/` + `vendor/`) and Windows test-harness path bugs (**232**: `new URL(…).pathname` = `/C:/…`), not product logic — see §5.3 for the breakdown. |
+| Packaged Windows build exists: v0.2.187, bundles `app.asar` (48.4 MB) **plus `harness/` inside `resources/`** | `OpenClaude Desktop-win32-x64/` | A Windows pipeline produced it upstream, but it predates v0.4.0 content, the windows-beta sync and all 15 of our commits — stale vs source. It is also the source of the restored `prepare:ui` assets. |
 
 ---
 
@@ -249,22 +261,62 @@ Windows**). The shipped `OpenClaude Desktop-win32-x64/` (v0.2.187) was produced 
 the author's Mac and is stale vs source. The app is currently runnable on this
 machine **only** from that stale artifact.
 
-### 5.3 Testability on this machine (the audit's biggest operational finding)
+### 5.3 Testability on this machine (measured baselines, 2026-11-14)
 
-- `app/tests/`: 713 `node:test` files (`--test-concurrency=1`). **193 crash at
-  import** without `node_modules` (react, react-dom/server, xterm, prosemirror,
-  katex, micromark, unified, yaml); **164 more read the `reference/` snapshot and
-  fail ENOENT** (not skipped; only `turn-plan-generated` guards). The suite has
-  likely never run on this machine.
-- `harness/tests/`: 90 files; 29 crash at import (missing packages); the rest run
-  (622/529/88 baseline established at Stage D).
-- 78 `scripts/*-ui-test.mjs` Playwright suites additionally need
-  `tools/node_modules` + a built `dist/`.
+- **Harness**: `npm test` (90 files) → **847 tests, 771 pass, 70 fail, 6 skipped**.
+  All 70 failures are environment classes, not product logic: Windows symlink
+  EPERM/ENOENT (10), `spawn EFTYPE` (6), `ERR_UNSUPPORTED_ESM_URL_SCHEME` (3 — a
+  real Windows bug: `file:` URLs built without `pathToFileURL`), `listen EACCES`
+  (2), macOS Seatbelt/POSIX-signal expectations, agent CLIs not installed here
+  (Gemini/Kimi/Qwen/ZCode), and ~30 assertions in those same areas. One file
+  crashes at load (`bash-description-fallback.test.mjs`, TypeError at line 14).
+  The OpenCode bridge tests pass except two POSIX-only cases.
+- **App**: `npm test` (714 files — the 713 tracked suites plus the pending
+  `vite-config-separators.test.mjs`) → **5,963 tests, 4,978 pass, 908 fail,
+  13 cancelled, 64 skipped**; 62.9 min, exit 1. There is no green macOS baseline
+  in-repo, so this is the first measured run. First-error signatures across the
+  920 detailed failures:
+  - **Missing inputs — 310:** `reference/` absent accounts for 308 (291
+    test-level ENOENT reads + 17 files that crash at import and never run);
+    2 more files need the gitignored `vendor/deepseek-harness` fixture tree.
+  - **Windows `URL.pathname` test bug — 232:** 13 files pass
+    `new URL('..', import.meta.url).pathname` (`/C:/…`) as Vite's `root`, so
+    `/src/…` resolves outside the project (173 SSR failures); MCP/Codex fixtures
+    pass the same value to `spawn` (15 timeouts) or exec a `.cjs` directly
+    (44 `spawn EFTYPE`). Product code uses `path.join`; test-only.
+  - **Windows environment — 100:** 41 symlink `EPERM` (privilege not granted),
+    59 CRLF source assertions (`core.autocrlf=true` vs `\n`).
+  - **Remaining 278:** 199 assertion mismatches, 68 other ENOENT/permission/CLI
+    variants, 10 code-level errors (SyntaxError/ReferenceError/TypeError — triage
+    these first), 1 `ERR_UNSUPPORTED_ESM_URL_SCHEME`.
+  Classes are first-error signatures, not a product verdict; 908 fail + 13
+  cancelled = 921, while 920 failures carry a detail block.
+- **UI E2E**: 80 `scripts/*-ui-test.mjs` suites now run against a locally built
+  `dist/` (`tools/node_modules` present, Windows `executablePath`, temp
+  `CODE_DESKTOP_DATA` profile). Two new P0 drivers verify the OpenCode core in the
+  real UI:
+  - `opencode-ui-test.mjs` (live service attach): sidebar names OpenCode; the
+    Model menu lists **8 live models**; `opencode/iceman-free` selected; assistant
+    text streamed 62→104→125 chars; **Stop mid-turn** cut the requested 1–300 list
+    at 103; the one session created on the user's service was deleted and the
+    session-set hash was unchanged (17 sessions, `01268ce3…`); 0 renderer errors
+    (2 console `ERR_FILE_NOT_FOUND` from degraded asset refs).
+    Evidence: `analysis/opencode-ui-2026-11-14T10-08-35-490Z/report.json`.
+  - `opencode-rate-limit-ui-test.mjs` (loopback fake 2.2.6 service, scripted 429
+    with `retryAfterMs=3600000`): the UI rendered
+    `OpenCode: Free usage limit reached. — the free-tier rate limit renews in 60 min; it recovers on its own.`;
+    16 unique measured v2 routes carried Basic auth; the app deleted its session
+    after the failed turn; 0 renderer errors.
+    Evidence: `analysis/opencode-ratelimit-2026-11-14T10-12-31-744Z/report.json`.
+- **Live quota is per-model**: the user's real service (v2.2.6, port 28894) had
+  `deepseek-v4.1-flash-free` closed (429, `retryAfterMs` ≈ 13.9 h, "Free usage
+  limit reached") while `opencode/iceman-free` streamed normally — the free tier
+  must be treated as per-model, not per-account.
 
-Health scan: **no missing-dependency imports in app source** (all bare imports
-declared), no references to the deleted old-UI tree, `@phosphor-icons/react`
-confirmed dead, `win-process.js` triplicated byte-identical (intentional,
-Difference.md improvement #2), GrowthBook host-table gating still present.
+Health scan (unchanged): **no missing-dependency imports in app source** (all bare
+imports declared), no references to the deleted old-UI tree,
+`@phosphor-icons/react` confirmed dead, `win-process.js` triplicated byte-identical
+(intentional, Difference.md improvement #2), GrowthBook host-table gating present.
 
 ---
 
@@ -273,29 +325,41 @@ Difference.md improvement #2), GrowthBook host-table gating still present.
 Order reflects dependency, not importance. P0 gates everything; P2 is the product
 mission (free keys); P1 is pre-validated upstream work worth taking early.
 
-### P0 — Environment bring-up (do first; gates all verification)
+### P0 — Environment bring-up ✅ (done 2026-11-14)
 
-1. **`npm install` in `app/` and `harness/`** (harness needs network for the
-   registry packages — `@deepseek-ai/dsh@0.2.0-rc.2` + 4 experimental + pnpm —
-   plus unpacking the 67 vendored tarballs; app needs react/electron/etc.).
-   Acceptance: DeepSeek builtin core starts (safe-mode smoke); the 29 harness
-   import-crash files run; the 193 app import-crash files run; a real baseline
-   for both suites is recorded.
-2. **Restore the `reference/` snapshot** (user-supplied official Claude Desktop
-   2.42304.0 install — `installed-2.42304.0-20261017`). Acceptance:
-   `prepare:ui` + `vite build` succeed (CDS assets land in `public/assets/v1`);
-   the 164 snapshot-reading tests run.
-3. Record both baselines (pass/fail inventories) for future comparisons.
+1. ✅ **`npm ci` in `app/`, `harness/`, `tools/`** from the committed lockfiles
+   (no version changes). npm 11.20's install-scripts gate was handled explicitly:
+   electron's binary via its `install.js`, harness natives via `allowScripts` +
+   `npm rebuild` (recorded in `harness/package.json`). Acceptance met: the
+   DeepSeek core's packages import and the 29 previously-crashing harness files
+   run.
+2. ◐ **Restore the `reference/` snapshot.** The `public/` outputs `prepare:ui`
+   writes were recovered from the packaged `app.asar` on this workstation, which
+   unblocked `vite build` and the UI E2E runs. The repo-level `reference/` input
+   is still absent: a fresh clone cannot run `prepare:ui` / `npm run build`, and
+   the snapshot-reading app tests still fail ENOENT. Measured cost in the app
+   suite: **308 tests** (291 test-level ENOENT + 17 files that crash at import
+   and never run).
+   **Owner action: supply the official Claude Desktop 2.42304.0 install
+   snapshot.**
+3. ✅ **Record both baselines**: harness 847/771/70/6 (§5.3); app baseline
+   recorded in §5.3. All six OpenCode acceptance items verified in the real UI,
+   evidence under `new-2.42304.0/analysis/` (gitignored).
 
-### P1 — Port the 7 unmerged upstream reliability fixes
+### P1 — Build fix + port the 7 unmerged upstream reliability fixes
 
-Cherry-pick the `new-2.42304.0/` half of `origin/claude/dazzling-ritchie-00f3le`
-(`60e75cf`, `17555b9`, `5ee9ff9`, `c89bd16`, `d242065`, `567d6f7`, `52a0ea7`),
-resolving conflicts against the two syncs that landed after their base. These fix
-UI freezes, approval-card display, review end, mid-turn history state and
-preference-save storms — user-facing reliability, with tests included.
-Acceptance: all 7 commits' tests pass (`stop-settles-stale-turn`,
-`approval-owner-model`, …); no regressions vs the P0 baseline.
+0. **Windows build fix first (new, verified):** normalize path separators at
+   `app/vite.config.js` lines 25/29 (`path.relative()` output vs POSIX module
+   ids). Without it, `vite build` fails on Windows at chunk emission even when
+   `public/` is complete. Two lines, no behavior change on macOS/Linux; adds a
+   guard test if practical.
+1. Cherry-pick the `new-2.42304.0/` half of `origin/claude/dazzling-ritchie-00f3le`
+   (`60e75cf`, `17555b9`, `5ee9ff9`, `c89bd16`, `d242065`, `567d6f7`, `52a0ea7`),
+   resolving conflicts against the two syncs that landed after their base. These fix
+   UI freezes, approval-card display, review end, mid-turn history state and
+   preference-save storms — user-facing reliability, with tests included.
+   Acceptance: all 7 commits' tests pass (`stop-settles-stale-turn`,
+   `approval-owner-model`, …); no regressions vs the P0 baseline.
 
 ### P2 — Universal provider layer (the free-keys mission)
 
@@ -316,21 +380,37 @@ Acceptance: all 7 commits' tests pass (`stop-settles-stale-turn`,
 
 ### P3 — Windows completion
 
-9. **Fix `package-win.mjs` for Windows**: replace the `ditto` zip step with a
-   native path (`Compress-Archive`/bsdtar), add an icon pipeline that doesn't
-   need a Mac iconset, then actually run `package:win` here. Acceptance: a fresh
-   zip builds on this machine; replacing the stale v0.2.187 artifact is a
-   user-approved release action (AGENTS.md rule 10).
-10. **Auto-updater decision**: either wire `electron-updater` (needs a release
+9. **Fix the Windows test-harness path/exec bug (`URL.pathname`)**: test helpers
+   build paths with `new URL('../electron/agent-tools-server.mjs',
+   import.meta.url).pathname`, which is `/C:/…` on Windows.
+   `spawn(process.execPath, ['/C:/…'])` starts Node against a nonexistent entry,
+   so the MCP request promise never settles and the test hangs until the guard
+   timeout; `TOOLS_DIR` built the same way makes `createAgentToolsHost` find no
+   tool modules. The same value is passed as Vite's `root` by 13 test files, so
+   `/src/…` resolves outside the project (**173 SSR failures**), and `.cjs`
+   fixtures are spawned directly (**44 `spawn EFTYPE`** — Windows cannot exec a
+   shebang script). Replace with `fileURLToPath`/`path.resolve` and run JS
+   fixtures through `process.execPath`. **232 suite failures; test-only** —
+   product code uses `path.join(__dirname, …)`.
+10. **Line endings**: `core.autocrlf=true` checks source out with CRLF while
+    `\n`-anchored source assertions expect LF (`activity.test.mjs`'s stats test,
+    `routine-approvals.test.mjs`), failing tests that pass on macOS. Add a
+    `.gitattributes` `eol=lf` policy for source/tests or normalize in the tests.
+11. **Fix `package-win.mjs` for Windows**: replace the `ditto` zip step with a
+    native path (`Compress-Archive`/bsdtar), add an icon pipeline that doesn't
+    need a Mac iconset, then actually run `package:win` here. Acceptance: a fresh
+    zip builds on this machine; replacing the stale v0.2.187 artifact is a
+    user-approved release action (AGENTS.md rule 10).
+12. **Auto-updater decision**: either wire `electron-updater` (needs a release
     channel) or remove/disable the dead "Check for updates" copy.
-11. **Computer-use Win32 driver** (Part 3 — large, separate effort).
+13. **Computer-use Win32 driver** (Part 3 — large, separate effort).
 
 ### P4 — Hygiene (continuous)
 
-12. Doc-drift corrections: six SPEC test-filename citations, Difference.md's
+14. Doc-drift corrections: six SPEC test-filename citations, Difference.md's
     113-suites figure (correct: 90 npm-test suites / 105 files / ≈700 cases), N5/N7
     partial-stale items.
-13. Remove `@phosphor-icons/react`; apply any `win-process.js` fix atomically to
+15. Remove `@phosphor-icons/react`; apply any `win-process.js` fix atomically to
     all 3 copies (or extract with a test); add the missing session-log-export
     test (L7); rename the goals test to match SPEC K8 or fix the SPEC citation.
 
@@ -338,16 +418,18 @@ Acceptance: all 7 commits' tests pass (`stop-settles-stale-turn`,
 
 ## 7. First recommended improvement
 
-**P0: environment bring-up.** `npm install` in `app/` + `harness/`, then restore
-`reference/`, then record real baselines.
+**P1: make Windows builds green (the two-line `vite.config.js` fix), then port
+the 7 upstream reliability fixes.**
 
-Rationale: every other item on this roadmap is unverifiable until it exists —
-193 app test files and the entire DeepSeek core (the default core) cannot even
-start today; the app has never been run from source on this machine (only the
-stale v0.2.187 packaged build). It is low-risk (no source changes, gitignored
-artifacts only), reversible, and converts the audit's largest unknown — whether
-the documented build actually works on Windows — into verified fact.
+Rationale: P0 established that the product runs — installs, harness suite, build
+(path-separator normalization only), and the full OpenCode UI path (discover →
+select → send → stream → stop → rate-limit display) are verified in the real app.
+The cheapest next win is the build fix that turns "builds on my Mac" into
+"builds here". After that, the 7 upstream commits are pre-validated, tests
+included, and fix user-visible freezes/approval bugs.
 
-**Immediately after:** P1 (port the 7 upstream fixes — user-visible reliability,
-tests included), started in parallel with P2 item 4 (free-key enablement, which
-is mostly configuration through the already-built `llm-pi-ai` seam).
+Run **P2 item 4 (free-key enablement)** in parallel — it is mostly configuration
+through the existing `llm-pi-ai` seam and does not touch the UI. P3 (Windows
+completion) follows once P1 lands, starting with the measured Windows bug classes
+from §5.3: `ERR_UNSUPPORTED_ESM_URL_SCHEME`, `listen EACCES`, symlink
+assumptions, and `package-win.mjs`.
