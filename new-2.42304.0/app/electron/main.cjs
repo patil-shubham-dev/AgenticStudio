@@ -82,6 +82,7 @@ const filePreviewFrames = createFilePreviewFrames();
 // R4g-mcp MA-3: the MCP App sandbox proxy page (mcp-app-sandbox.cjs); privileged in the same single call.
 const { SCHEME: MCP_APP_SANDBOX_SCHEME, createMcpAppSandbox, guardSandboxPermissions } = require("./mcp-app-sandbox.cjs");
 const mcpAppSandbox = createMcpAppSandbox();
+const { renameSyncRetry } = require("./fs-paths.cjs");
 require("electron").protocol.registerSchemesAsPrivileged([{ scheme: FILE_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }, { scheme: MCP_APP_SANDBOX_SCHEME, privileges: { standard: true, secure: true } }]);
 const { createFilesWatch } = require("./files-watch.cjs");
 const { readEditableFile, writeFile: writeEditedFile } = require("./file-editor.cjs");
@@ -1829,7 +1830,11 @@ function save() {
   if (pendingSave) { clearTimeout(pendingSave); pendingSave = null; }
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   fs.writeFileSync(configPath + ".tmp", JSON.stringify(config, null, 2));
-  fs.renameSync(configPath + ".tmp", configPath);
+  // Every message rewrites this file, and on Windows the replace can lose the
+  // rename for a moment to a real-time antivirus scan holding the fresh tmp
+  // file (observed as EPERM toasts when sending a task); renameSyncRetry
+  // rides that out (fs-paths.cjs).
+  renameSyncRetry(configPath + ".tmp", configPath);
 }
 // boot.core: initialize's engine report. A Codex app-server (and the UI
 // fixtures) reports none, so everything keyed on the core defaults to Codex; a

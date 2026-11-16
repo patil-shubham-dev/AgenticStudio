@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import fsPaths from '../fs-paths.cjs';
 import { guestWorkdir } from './session-paths.mjs';
 import { outputSnapshot, changedOutputs } from './deliverables.mjs';
 import { readRewindTranscript, sessionConfigDir, decideRewind, assistantMidTurn, isToolResultUser, isForkRefusal, validCliSessionId,
@@ -34,7 +35,7 @@ export class CoworkSessions {
   save(row) {
     fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
     const file = this.file(row.thread.id), temp = `${file}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(row), { mode: 0o600 }); fs.renameSync(temp, file);
+    fs.writeFileSync(temp, JSON.stringify(row), { mode: 0o600 }); fsPaths.renameSyncRetry(temp, file);
     this.onThread(this.view(row, false));
   }
   load(id) {
