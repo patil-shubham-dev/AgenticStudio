@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<title>OpenClaude Desktop icon</title>
+<defs>
+<radialGradient id="bg" cx="50%" cy="38%" r="75%"><stop offset="0" stop-color="#4A362A"/><stop offset="1" stop-color="#1E1510"/></radialGradient>
+<radialGradient id="ap" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="#FFF9EC"/><stop offset="1" stop-color="#EBDDC2"/></radialGradient>
+<radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#F7B58F" stop-opacity=".55"/><stop offset="1" stop-color="#F7B58F" stop-opacity="0"/></radialGradient>
+<linearGradient id="g0" gradientUnits="userSpaceOnUse" x1="852" y1="603" x2="620" y2="541"><stop offset="0" stop-color="#C9633F"/><stop offset="1" stop-color="#E39373"/></linearGradient>
+<linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="603" y1="852" x2="541" y2="620"><stop offset="0" stop-color="#B8532F"/><stop offset="1" stop-color="#D97757"/></linearGradient>
+<linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="263" y1="761" x2="433" y2="591"><stop offset="0" stop-color="#D2704D"/><stop offset="1" stop-color="#EBA283"/></linearGradient>
+<linearGradient id="g3" gradientUnits="userSpaceOnUse" x1="172" y1="421" x2="404" y2="483"><stop offset="0" stop-color="#A94A29"/><stop offset="1" stop-color="#CF6B49"/></linearGradient>
+<linearGradient id="g4" gradientUnits="userSpaceOnUse" x1="421" y1="172" x2="483" y2="404"><stop offset="0" stop-color="#C25B38"/><stop offset="1" stop-color="#E58B69"/></linearGradient>
+<linearGradient id="g5" gradientUnits="userSpaceOnUse" x1="761" y1="263" x2="591" y2="433"><stop offset="0" stop-color="#B04E2D"/><stop offset="1" stop-color="#D47250"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" rx="232" fill="url(#bg)"/>
+<circle cx="512" cy="512" r="440" fill="url(#glow)"/><circle cx="512" cy="512" r="392" fill="none" stroke="#D97757" stroke-opacity=".55" stroke-width="6"/><circle cx="512" cy="512" r="372" fill="none" stroke="#F7F2E7" stroke-opacity=".18" stroke-width="3"/>
+<path d="M620.2 483L706.6 805.3A352 352 0 0 1 355.2 827.2L591.2 591.2A112 112 0 0 0 620.2 483Z" fill="url(#g0)" stroke="#2A1E17" stroke-width="9"/>
+<path d="M591.2 591.2L355.2 827.2A352 352 0 0 1 160.7 533.8L483 620.2A112 112 0 0 0 591.2 591.2Z" fill="url(#g1)" stroke="#2A1E17" stroke-width="9"/>
+<path d="M483 620.2L160.7 533.8A352 352 0 0 1 317.4 218.7L403.8 541A112 112 0 0 0 483 620.2Z" fill="url(#g2)" stroke="#2A1E17" stroke-width="9"/>
+<path d="M403.8 541L317.4 218.7A352 352 0 0 1 668.8 196.8L432.8 432.8A112 112 0 0 0 403.8 541Z" fill="url(#g3)" stroke="#2A1E17" stroke-width="9"/>
+<path d="M432.8 432.8L668.8 196.8A352 352 0 0 1 863.3 490.2L541 403.8A112 112 0 0 0 432.8 432.8Z" fill="url(#g4)" stroke="#2A1E17" stroke-width="9"/>
+<path d="M541 403.8L863.3 490.2A352 352 0 0 1 706.6 805.3L620.2 483A112 112 0 0 0 541 403.8Z" fill="url(#g5)" stroke="#2A1E17" stroke-width="9"/>
+<circle cx="512" cy="512" r="116" fill="#2A1E17"/><circle cx="512" cy="512" r="108" fill="url(#ap)"/>
+</svg>
