@@ -1,6 +1,0 @@
-{
-  "A": { "providerID": "opencode", "id": "glm-5.3-flash-free", "variant": "max", "path": "session" },
-  "B": null,
-  "updatedAt": "2026-11-13",
-  "note": "Session path (session.create + session.prompt) with variant max is the validated-open route: assistant message recorded tokens input=17375/output=3/reasoning=11, cost=0. The stateless one-shot generate.text endpoint is 429-gateway-gated for ALL free models and both variants (shared pool, retryAfterMs ~17.4h countdown). Evidence: probe-session-path.mjs v2 -> variant-session-check.json; probe-variant.mjs -> variant-check.json; inspect-route.mjs -> route-inspect.json."
-}

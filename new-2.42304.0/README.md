@@ -94,7 +94,7 @@ On first launch, pick a core and connect a model (an official API key, or any en
 
 ## For contributors
 
-`app/` is the Electron + React app (official components in `app/src/generated/`, one generator per area in `app/scripts/extract-*.mjs`); `harness/` connects the cores. Tests: `npm test` in `app/` and in `harness/`.
+`app/` is the Electron + React app (official components in `app/src/generated/`, one generator per area in `app/scripts/extract-*.mjs`); `harness/` connects the cores.
 
 ## License
 

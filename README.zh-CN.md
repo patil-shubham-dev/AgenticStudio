@@ -99,7 +99,7 @@ npm run package
 
 ## 参与开发
 
-`app/` 是 Electron + React 应用（官方组件在 `app/src/generated/`，每块区域一个生成器 `app/scripts/extract-*.mjs`）；`harness/` 负责连接各内核。测试：分别在 `app/` 和 `harness/` 里运行 `npm test`。
+`app/` 是 Electron + React 应用（官方组件在 `app/src/generated/`，每块区域一个生成器 `app/scripts/extract-*.mjs`）；`harness/` 负责连接各内核。
 
 ## 许可证
 

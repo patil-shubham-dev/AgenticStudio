@@ -1,7 +1,0 @@
-{
-  "open": false,
-  "status": 429,
-  "reason": "rate_limit",
-  "retryAfterMs": 63540000,
-  "error": "Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go"
-}
