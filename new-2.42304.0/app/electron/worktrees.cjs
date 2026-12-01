@@ -50,7 +50,7 @@ async function excludeWorktreeRoot(run, repoCwd, base) {
   try { text = fs.readFileSync(exclude, "utf8"); } catch {}
   if (text.split(/\r?\n/).some((line) => line.trim() === pattern)) return pattern;
   fs.mkdirSync(path.dirname(exclude), { recursive: true });
-  fs.appendFileSync(exclude, `${text && !text.endsWith("\n") ? "\n" : ""}# OpenClaude Desktop worktrees\n${pattern}\n`);
+  fs.appendFileSync(exclude, `${text && !text.endsWith("\n") ? "\n" : ""}# Agentic Studio worktrees\n${pattern}\n`);
   return pattern;
 }
 
@@ -182,7 +182,7 @@ async function revParse(run, cwd, ref) {
 // makes refs/remotes/<remote>/<branch> symbolic, and a fetch writes through one, so a symbolic (or unconfirmable) ref
 // is refused with instructions and no worktree is added (createWorktree → "tracking_ref_untrusted"). The kill switch
 // qi() = !gb("3916121268") has no GrowthBook behind it here: the check is on, its default. Host differences: the copy
-// names OpenClaude Desktop and is translated (t); "the log" is the main process's console.
+// names Agentic Studio and is translated (t); "the log" is the main process's console.
 /** Ta: why the start point was refused; `gitStartup` when git itself could not probe the ref. */
 class WorktreeStartRefused extends Error {
   constructor(message, gitStartup) {
@@ -197,10 +197,10 @@ const quotableRef = (ref) => /^[A-Za-z0-9._/-]+$/.test(ref);
 /** Ea: the refusal for a symbolic ref (`kind` "symbolic", HEAD or a branch) or one git could not confirm ("unconfirmed"). */
 function trackingRefRefusal(ref, kind) {
   if (kind === "unconfirmed")
-    return t("OpenClaude Desktop could not create a worktree: git could not read this repository's remote-tracking ref for the branch to confirm it is a plain ref (the OpenClaude Desktop log has git's own words). Check that ref under .git/refs/remotes, or delete it, then run \"git fetch\" in the repository and try again.");
+    return t("Agentic Studio could not create a worktree: git could not read this repository's remote-tracking ref for the branch to confirm it is a plain ref (the Agentic Studio log has git's own words). Check that ref under .git/refs/remotes, or delete it, then run \"git fetch\" in the repository and try again.");
   if (ref.endsWith("/HEAD"))
-    return t("OpenClaude Desktop could not create a worktree: this repository's remote HEAD leads through a symbolic remote-tracking ref, which git itself never creates there, so the remote's default branch cannot be read from it. List the remote-tracking refs (git for-each-ref --format=\"%(refname) %(symref)\" refs/remotes), delete each branch entry that shows a second column (git symbolic-ref --delete <refname>), then run \"git fetch\" in the repository and try again.");
-  return t("OpenClaude Desktop could not create a worktree: this repository's remote-tracking ref for the branch is a symbolic ref, which git itself never creates there, so the remote's copy of the branch cannot be read from it. Delete it ({command}), then run \"git fetch\" in the repository and try again.",
+    return t("Agentic Studio could not create a worktree: this repository's remote HEAD leads through a symbolic remote-tracking ref, which git itself never creates there, so the remote's default branch cannot be read from it. List the remote-tracking refs (git for-each-ref --format=\"%(refname) %(symref)\" refs/remotes), delete each branch entry that shows a second column (git symbolic-ref --delete <refname>), then run \"git fetch\" in the repository and try again.");
+  return t("Agentic Studio could not create a worktree: this repository's remote-tracking ref for the branch is a symbolic ref, which git itself never creates there, so the remote's copy of the branch cannot be read from it. Delete it ({command}), then run \"git fetch\" in the repository and try again.",
     { command: quotableRef(ref) ? `git symbolic-ref --delete ${ref}` : "git symbolic-ref --delete refs/remotes/<remote>/<branch>" });
 }
 /** execGit's result shape over the local runner: git ran (exitCode) or did not start at all (errorKind). */

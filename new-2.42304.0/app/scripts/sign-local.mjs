@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
-const app=path.resolve(import.meta.dirname,'../../releases/OpenClaude Desktop-darwin-arm64/OpenClaude Desktop.app');
+const app=path.resolve(import.meta.dirname,'../../releases/Agentic Studio-darwin-arm64/Agentic Studio.app');
 // Ad-hoc signing for this local Mac build, not a notarized distribution signature.
 // The native files live unpacked beside app.asar — node-pty's pty.node and spawn-helper, computer use's
 // computer_use.node and (when one is built) its app-cu-helper; codesign --deep only seals them as resources, so they

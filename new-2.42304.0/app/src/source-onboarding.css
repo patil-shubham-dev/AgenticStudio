@@ -128,6 +128,17 @@ html[data-reduce-motion="true"] .sob-agent, html[data-reduce-motion="true"] .sob
 .sob-signin-row { display:flex; flex-direction:column; align-items:center; gap:6px; width:100%; }
 .sob-signin-done { margin:8px 0; text-align:center; color:var(--cds-text-secondary); }
 .sob-signin-skip { align-self:center; }
+/* First-run status for a plain-chat core (OpenCode): program and catalog facts, the free / key-needed note, and the
+   Test connection action. A quiet inset panel so the sign-in options stay the main choice. */
+.sob-setup { display:flex; flex-direction:column; gap:10px; padding:14px; border-radius:var(--cds-radius--lg, 10px); background:var(--cds-alpha-1, var(--cds-fill-secondary)); }
+.sob-setup-title { margin:0; font-size:var(--cds-font-size-body, 13px); font-weight:600; }
+.sob-setup-facts { display:flex; flex-direction:column; gap:6px; margin:0; }
+.sob-setup-fact { display:grid; grid-template-columns:72px minmax(0, 1fr); gap:8px; align-items:baseline; }
+.sob-setup-fact dt { color:var(--cds-text-muted); font-size:var(--cds-font-size-footnote, 12px); }
+.sob-setup-fact dd { margin:0; min-width:0; font-size:var(--cds-font-size-footnote, 12px); overflow-wrap:anywhere; }
+.sob-setup-note { margin:0; color:var(--cds-text-secondary); font-size:var(--cds-font-size-footnote, 12px); line-height:1.5; }
+.sob-setup-ok { margin:0; color:var(--cds-text-success, var(--cds-fill-success)); font-size:var(--cds-font-size-footnote, 12px); line-height:1.5; }
+.sob-setup [data-testid="core-test-connection"] { align-self:flex-start; }
 
 /* Connect a model (ConnectCard): wide and short so it fits one screen — providers as a compact two-column grid on
    the left, the connection form on the right. Narrow windows fall back to one column. */

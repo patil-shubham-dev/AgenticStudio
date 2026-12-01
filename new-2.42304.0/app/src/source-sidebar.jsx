@@ -51,7 +51,7 @@ import { listedSidebarSessions } from './nested-less-side-chats.mjs';
 import { buildSidebarSections, folderBucketMenu, foldingSection, sectionFoldTarget, sectionsFoldedKeys, sectionsPreferences, sectionsRowRegistry, sessionsSectionId,
   sessionsViewPatch, sidebarSectionsList, withLegacyListFields } from './sidebar-sections-layout.mjs';
 import { SidebarBlankArea, SidebarSectionsList, bulkArchiveConfirmCopy, useSidebarSectionsHost, usePendingSectionFolds } from './source-sidebar-sections.jsx';
-import { useSectionsKeptWhileEmpty, useSidebarSectionsStore } from './source-sidebar-sections-adapters.jsx';
+import { useSectionsKeptWhileEmpty, useSideChatRowsShown, useSidebarSectionsStore } from './source-sidebar-sections-adapters.jsx';
 import { CreateGroupDialog } from './generated/sidebar-sections/group-dialog.mjs';
 import { sectionMessages } from './generated/sidebar-sections/group-copy.mjs';
 import { digitFor, moveToGroupRows, multiHotkeys, multiMenuState, pinTargets,
@@ -897,7 +897,9 @@ export function SourceSidebar({
   const sourceSessions = useMemo(() => sessions ?? groups.flatMap(([, items]) => items), [sessions, groups]);
   // R3-nested NBS-3: the Code list keeps a row only when shared-21 cH's Gb (shared-11 pb) holds, so a /btw child shown in
   // its parent's tabs (nested_less_side_chats) is no row, Pinned entry or family member (nested-less-side-chats.mjs).
-  const listedSessions = useMemo(() => mode === "code" ? listedSidebarSessions(sourceSessions, sessionMetadata, engine) : sourceSessions, [mode, sourceSessions, sessionMetadata, engine]);
+  // E81: Show › Side chats lists them as rows again (the strip && !sideChatRowsShown rule in the same module).
+  const sideChatRowsShown = useSideChatRowsShown();
+  const listedSessions = useMemo(() => mode === "code" ? listedSidebarSessions(sourceSessions, sessionMetadata, engine, sideChatRowsShown) : sourceSessions, [mode, sourceSessions, sessionMetadata, engine, sideChatRowsShown]);
   const folders = useMemo(() => knownFolders ?? groups.map(([cwd]) => cwd), [knownFolders, groups]);
   // The list itself is never filtered by text: what is typed searches in the ⌘K palette (source-sidebar-palette.jsx).
   // R3-sections: groupsKeptWhileEmpty (KO keeps a new, still empty section listed) lives in the sections store only.
@@ -1239,7 +1241,7 @@ export function SourceSidebar({
   };
   // R3-sections step 3 (WI-5): the Code list's Group and sort is 2.42304.0 shared-21 _U / vU / aU / oU (sessionList) over
   // the CDS Dropdown (source-sidebar-filter-current.jsx); the classic Filter below stays the chat list's.
-  const headerControls = mode === "code" ? <SourceCodeSidebarFilter preferences={preferences} listRef={navRef} /> : <>
+  const headerControls = mode === "code" ? <SourceCodeSidebarFilter preferences={preferences} listRef={navRef} engine={engine} /> : <>
     {/* sidebar-groups.js:5352-5377 _w: aria-label and Kl content "Search" with the
         search_palette shortcut (⇧⌘K), hoverable false; it opens the command palette in
         search mode (DF("search"), source-sidebar-palette.jsx). */}

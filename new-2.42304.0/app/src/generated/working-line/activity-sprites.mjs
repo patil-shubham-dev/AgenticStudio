@@ -13,6 +13,7 @@ import {
   Nm as m,
   kr as p,
 } from "./shared-frame.mjs";
+import { retrySheetLoad, ensureDotAnimation } from "../../source-working-line-adapters.jsx";
 import {
   memo as c,
   useLayoutEffect as d,
@@ -104,7 +105,8 @@ function j() {
               k(n[e]).then(() => {
                 w.decoded.add(e);
               });
-          (await Promise.all(["grow", ...S.flatMap((e) => C(e))].map(r)), O(t));
+          ((await Promise.all(["grow", ...S.flatMap((e) => C(e))].map(r)), O(t)),
+            (w.failures = 0));
           let i = new Map();
           for (let e of Object.keys(n))
             if (!w.decoded.has(e)) {
@@ -117,8 +119,14 @@ function j() {
               () => void 0,
             );
         })
-        .catch(() => {
+        .catch((error) => {
           w.loading = null;
+          retrySheetLoad({
+            failures: (w.failures = (w.failures ?? 0) + 1),
+            hasSubscribers: T.size > 0,
+            load: () => void j(),
+            error,
+          });
         })),
       w.loading);
 }
@@ -490,6 +498,9 @@ function pe({
     }, []);
   Y(T && O && !k, j);
   let M = T && (k || !O);
+  s(() => {
+    M || y || ensureDotAnimation();
+  }, [M, y]);
   (M && !k && A(!0),
     s(() => {
       P("mark playing", { playing: M });
@@ -524,7 +535,11 @@ function pe({
           ? a("span", {
               className:
                 "absolute inset-0 m-auto block rounded-full bg-current",
-              style: { width: J * q, height: J * q },
+              style: {
+                width: J * q,
+                height: J * q,
+                ...(y ? {} : { animation: "cds-working-dot 1.4s ease-in-out infinite" }),
+              },
             })
           : null,
         M

@@ -10,6 +10,7 @@ import { SourceComposerEditor } from "./source-composer-editor";
 import { SourceSlashMenu, SlashHint } from "./source-slash-menu";
 import { matchCommands, parseSessionCommand, slashToken, sessionCommands, sessionCommandHint, sessionCommandDescription, slashSkills, slashCustomCommands } from "./session-command-model.mjs";
 import { SourceComposerAttachments } from "./source-composer-attachments";
+import { pendingConversions } from "./chat-attachment-model.mjs"; // w13-close-chat-composer
 import { ENVIRONMENT_BAR_TRIGGER_TONE, EnvironmentModelTrigger, SourceComposerEnvironmentBar } from "./source-composer-environment-bar.jsx";
 import { SourceMentionDropdown } from "./source-mention-dropdown";
 import { SourceEmojiDropdown } from "./source-emoji-dropdown.jsx";
@@ -410,7 +411,10 @@ export function SourceComposer({
   const hostCommand = !!command && !command.skill && !command.custom;
   const disabled = !editable;
   const hasContent = !!editorText.trim() || attachments.length > 0 || contextPills.some((pill) => pill.content === true);
-  const attachmentsReady = attachments.every((entry) => entry.status === "ready");
+  // w13-close-chat-composer (chatfn-attachments-04): a Chat document still converting to text (convert-document has not
+  // answered: chat-attachment-model pendingConversions without the in-flight filter) holds the send like an upload in
+  // progress, so it never goes out as a bare file reference; an answer (text or a refusal) releases it.
+  const attachmentsReady = attachments.every((entry) => entry.status === "ready") && pendingConversions(attachments, { surface: mode }).length === 0;
   const canSend = hasContent && (hostCommand ? !!draft.trim() : !sending && editable && canSubmit && attachmentsReady && (!running || queueEnabled));
   // Official showStop = busy && !interrupting (OP Tt, handed to lM below), then lM's L: while busy the Stop control
   // yields to Send once the editor has content that can go out and the queue-vs-steer lanes are available. Once a stop

@@ -22,7 +22,7 @@ function timeoutFor(name, args) {
   return Math.max(BATCH_TIMEOUT_MS, steps.reduce((sum, step) => sum + STEP_MARGIN_MS + (step?.name === "javascript_tool" ? scriptMs(step.input) : 0), 0));
 }
 const MAX_ASKS_PER_CALL = 5;
-const NOT_CONNECTED = "Chrome isn't connected to OpenClaude Desktop. The user needs Chrome open with the OpenClaude Desktop Bridge extension loaded (claude-ext/) and its native host registered (node app/electron/browser/install.cjs); claude-ext/README.md explains both. Tell the user; don't retry until they say it's set up.";
+const NOT_CONNECTED = "Chrome isn't connected to Agentic Studio. The user needs Chrome open with the Agentic Studio Bridge extension loaded (claude-ext/) and its native host registered (node app/electron/browser/install.cjs); claude-ext/README.md explains both. Tell the user; don't retry until they say it's set up.";
 
 class ChromeToolError extends Error {
   constructor(code, message, data) { super(message); this.code = code; if (data) this.data = data; }
@@ -38,6 +38,8 @@ const declined = (host) => new ChromeToolError("site_declined", `The user didn't
 function createChromeBridgeService({ connect = (options) => ChromeBridgeClient.connect(options), log = () => {} } = {}) {
   let client = null;
   let connecting = null;
+  let catalog = null;
+  let cataloging = null;
   const sessions = new Map(); // session id → { allowed: Set<host>, declined: Set<host>, asking: Map<host, Promise> }
 
   function ensureClient() {
@@ -46,7 +48,8 @@ function createChromeBridgeService({ connect = (options) => ChromeBridgeClient.c
       .then(() => connect({ log }))
       .then((opened) => {
         client = opened;
-        opened.on?.("close", () => { if (client === opened) client = null; });
+        catalog = null;
+        opened.on?.("close", () => { if (client === opened) { client = null; catalog = null; } });
         return opened;
       }, (error) => { throw new ChromeToolError("not_connected", NOT_CONNECTED, error?.message ? { reason: error.message } : undefined); })
       .finally(() => { connecting = null; });
@@ -130,6 +133,18 @@ function createChromeBridgeService({ connect = (options) => ChromeBridgeClient.c
     }
   }
 
+  /** The extension's live tools/list catalog, cached for this host connection and refreshed after a reconnect. */
+  async function toolCatalog({ refresh = false, timeoutMs = 5000 } = {}) {
+    if (catalog && !refresh) return catalog;
+    cataloging ??= (async () => {
+      const bridge = await ensureClient();
+      if (typeof bridge.listTools !== "function") throw new ChromeToolError("unsupported", "The connected Chrome host does not expose tools/list.");
+      catalog = await bridge.listTools({ timeoutMs });
+      return catalog;
+    })().finally(() => { cataloging = null; });
+    return cataloging;
+  }
+
   /** Whether an extension is connected right now, and which. */
   async function status() {
     try {
@@ -141,9 +156,9 @@ function createChromeBridgeService({ connect = (options) => ChromeBridgeClient.c
   }
 
   function forgetSession(sessionId) { sessions.delete(String(sessionId ?? "")); }
-  function close() { client?.close?.(); client = null; }
+  function close() { client?.close?.(); client = null; catalog = null; }
 
-  return { call, status, forgetSession, close, allowedSites: (sessionId) => [...sitesOf(sessionId).allowed] };
+  return { call, status, catalog: toolCatalog, forgetSession, close, allowedSites: (sessionId) => [...sitesOf(sessionId).allowed] };
 }
 
 module.exports = { createChromeBridgeService, ChromeToolError, NOT_CONNECTED };

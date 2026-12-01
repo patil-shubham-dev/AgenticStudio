@@ -48,7 +48,7 @@ import { probeMcpServer, mcpServerStatus, clearMcpCache, getMcpPrompt, parseProm
 import { RateLimitWatch } from './rate-limit-watch.js'
 import { agentProgram, commandLine, agentVersion } from './agents/index.js'
 import { sessionTranscript, sideQuestionPrompt, SIDE_QUESTION_SYSTEM } from './side-question.js'
-import { appToolsServer, acpAppToolsServer, appToolsLaunchEntry, sessionIdentityOf } from './app-tools.js'
+import { appToolsServer, acpAppToolsServer, appToolsLaunchEntry, sessionIdentityOf, devtoolsServer, acpDevtoolsServer } from './app-tools.js'
 
 export const BRIDGE_VERSION = '0.1.0'
 const UTILITY_IDLE_MS = 60000
@@ -123,11 +123,14 @@ export function serve({ input, output, env = process.env, adapter, log = (line) 
   fs.mkdirSync(stateDir, { recursive: true })
   // OpenClaude Desktop's own tools (app-tools.js): one code_desktop server per app session, never in throwaway sessions.
   const appTools = appToolsServer(env)
+  const devtoolsMcp = devtoolsServer(env)
   const sessionMcpServers = (thread, session) => {
     // An agent that got the server in its launch config (adapter.appToolsInLaunch: MiniMax's mcp.json) gets none here.
     if (thread?.appToolsInLaunch) return []
     const entry = (thread?.tools?.disabledServers ?? []).includes(appTools?.name) ? null : acpAppToolsServer(appTools, session, { runAsNodeInCommand: adapter?.mcpDropsRunAsNode === true, launcherDir: stateDir })
-    return entry ? [entry] : []
+    // The chrome-devtools server (app-tools.js devtoolsServer) beside it, on the app's preview tabs.
+    const devtools = entry && !(thread?.tools?.disabledServers ?? []).includes(devtoolsMcp?.name) ? acpDevtoolsServer(devtoolsMcp, { runAsNodeInCommand: adapter?.mcpDropsRunAsNode === true, launcherDir: stateDir }) : null
+    return entry ? (devtools ? [entry, devtools] : [entry]) : []
   }
   // The server as the agent's own config declares it, for an adapter that takes it at launch (appToolsInLaunch): named
   // by the app's start token for a new session, else by the thread id; none while the user switched it off.

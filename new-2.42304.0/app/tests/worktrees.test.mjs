@@ -130,7 +130,7 @@ test('cov8-02 refreshedStartPoint refuses a symbolic refs/remotes/origin/<branch
   await assert.rejects(worktrees.refreshedStartPoint(logged, clone, 'main'), (error) => {
     assert.ok(error instanceof worktrees.WorktreeStartRefused);
     assert.equal(error.code, 'tracking_ref_untrusted');
-    assert.equal(error.message, 'OpenClaude Desktop could not create a worktree: this repository\'s remote-tracking ref for the branch is a symbolic ref, which git itself never creates there, so the remote\'s copy of the branch cannot be read from it. Delete it (git symbolic-ref --delete refs/remotes/origin/main), then run "git fetch" in the repository and try again.');
+    assert.equal(error.message, 'Agentic Studio could not create a worktree: this repository\'s remote-tracking ref for the branch is a symbolic ref, which git itself never creates there, so the remote\'s copy of the branch cannot be read from it. Delete it (git symbolic-ref --delete refs/remotes/origin/main), then run "git fetch" in the repository and try again.');
     return true;
   });
   assert.ok(calls.some((args) => args[0] === 'symbolic-ref' && args.at(-1) === 'refs/remotes/origin/main'), 'probed');

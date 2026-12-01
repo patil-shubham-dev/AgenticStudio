@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Chrome bridge's native messaging host. Chrome starts it (through the launcher install.cjs writes) when the
 // extension calls connectNative, with the extension's origin as its argument, and talks to it over stdin/stdout.
-// It listens on <socketDir>/<pid>.sock for OpenClaude Desktop's main process and routes between the two:
+// It listens on <socketDir>/<pid>.sock for Agentic Studio's main process and routes between the two:
 //   Electron execute_tool ─▶ extension, the extension's tool_response ─▶ the Electron client that sent that tool_use_id,
 //   cancel_tool ─▶ extension (only from the client that sent that tool_use_id), get_status ─▶ answered here,
 //   notification / permission_request ─▶ every Electron client.
@@ -11,7 +11,9 @@
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
-const { EXTENSION_ID, MAX_TO_EXTENSION, socketDir, hostEndpoint, encode, FrameReader, validMessage } = require("./protocol.cjs");
+const { EXTENSION_ID, MAX_PENDING, MAX_TO_EXTENSION, socketDir, hostEndpoint, encode, FrameReader } = require("./protocol.cjs");
+const { normalizeMessage, describeMessage } = require("./compat.cjs");
+const { allowedOriginsFromEnv } = require("./browsers.cjs");
 
 const VERSION = "0.1.0";
 const MAX_LOG_BYTES = 1024 * 1024;
@@ -32,13 +34,6 @@ function prepareDir() {
   try { if (fs.statSync(logPath).size > MAX_LOG_BYTES) fs.truncateSync(logPath, 0); } catch {}
 }
 
-function summary(message) {
-  const params = message?.params ?? {};
-  const what = message?.method === "execute_tool" ? params.name
-    : message?.method === "notification" ? params.type
-      : message?.method === "tool_response" ? (params.error ? `error ${params.error.code ?? ""}`.trim() : "ok") : "";
-  return `${message?.method ?? "?"}${what ? ` ${what}` : ""}${message?.tool_use_id ? ` [${message.tool_use_id}]` : ""}`;
-}
 function log(line) {
   const text = `${new Date().toISOString()} host[${process.pid}] ${line}\n`;
   try { fs.appendFileSync(logPath, text, { mode: 0o600 }); } catch {}
@@ -51,50 +46,87 @@ const clients = new Set();
 const pending = new Map(); // tool_use_id → the client socket waiting for its tool_response
 let extension = null; // the extension's hello: { extensionId, version, … }
 let closing = false;
+let pendingLimit = MAX_PENDING;
+const originId = /^chrome-extension:\/\/([a-p]{32})\/$/.exec(origin ?? "")?.[1] ?? null;
+
+function safeNormalize(message, who) {
+  try {
+    const normalized = normalizeMessage(message);
+    if (!normalized) { log(`${who} ignored a message without a known method`); return null; }
+    return normalized;
+  } catch (error) {
+    log(`${who} rejected a malformed message: ${error.message}`);
+    return null;
+  }
+}
 
 function toExtension(message) {
   const frame = encode(message);
   if (frame.length - 4 > MAX_TO_EXTENSION) throw new Error(`message for the extension is too large (${frame.length - 4} bytes, Chrome allows 1 MB)`);
-  log(`host→ext ${summary(message)}`);
+  log(`host→ext ${describeMessage(message)}`);
   process.stdout.write(frame);
 }
 function toClient(client, message) {
   if (client.destroyed) return false;
-  log(`host→electron ${summary(message)}`);
-  client.write(encode(message));
-  return true;
+  try {
+    log(`host→electron ${describeMessage(message)}`);
+    client.write(encode(message));
+    return true;
+  } catch (error) {
+    log(`could not write to an app window: ${error.message}`);
+    return false;
+  }
 }
 function answer(client, tool_use_id, outcome) {
+  if (typeof tool_use_id !== "string" || !tool_use_id) { log("dropped an answer without a tool_use_id"); return; }
   toClient(client, { method: "tool_response", params: outcome, tool_use_id });
+}
+function reserve(client, id, what) {
+  if (pending.has(id)) { answer(client, id, { error: { code: "bad_request", message: `${what} ${id} is already running` } }); return false; }
+  if (pending.size >= pendingLimit) { answer(client, id, { error: { code: "too_many_pending", message: "The bridge is waiting for too many extension answers." } }); return false; }
+  pending.set(id, client);
+  return true;
 }
 
 function fromExtension(message) {
-  if (!validMessage(message)) { log(`ext→host ignored a message without a known method`); return; }
-  log(`ext→host ${summary(message)}`);
+  const normalized = safeNormalize(message, "ext→host");
+  if (!normalized) return;
+  message = normalized;
+  log(`ext→host ${describeMessage(message)}`);
   if (message.method === "tool_response") {
     const client = pending.get(message.tool_use_id);
     pending.delete(message.tool_use_id);
     if (!client || !toClient(client, message)) log(`dropped the response to ${message.tool_use_id}: nobody is waiting for it`);
     return;
   }
-  if (message.method === "notification" && message.params?.type === "hello") extension = { ...message.params, connectedAt: Date.now() };
+  if (message.method === "notification" && message.params?.type === "hello") {
+    // Chrome's argv origin is the trusted identity; a hello field cannot override it.
+    extension = { ...message.params, extensionId: originId ?? message.params.extensionId, connectedAt: Date.now() };
+  }
   // notification, permission_request: every connected app window hears it (an answer comes back as a tool_response).
   if (message.method === "notification" || message.method === "permission_request") for (const client of clients) toClient(client, message);
 }
 
 function fromClient(client, message) {
-  if (!validMessage(message)) { log(`electron→host ignored a message without a known method`); return; }
-  log(`electron→host ${summary(message)}`);
+  const normalized = safeNormalize(message, "electron→host");
+  if (!normalized) return;
+  message = normalized;
+  log(`electron→host ${describeMessage(message)}`);
   const id = message.tool_use_id;
   if (message.method === "get_status") {
     answer(client, id, { result: { host: { pid: process.pid, version: VERSION, origin }, extension, connected: !!extension, pending: pending.size } });
     return;
   }
+  if (message.method === "tools/list") {
+    if (typeof id !== "string" || !id) return answer(client, id, { error: { code: "bad_request", message: "tools/list needs a tool_use_id" } });
+    if (!extension) return answer(client, id, { error: { code: "not_connected", message: "The Chrome extension hasn't introduced itself yet." } });
+    if (!reserve(client, id, "tools/list")) return;
+    try { toExtension(message); } catch (error) { pending.delete(id); answer(client, id, { error: { code: "too_large", message: error.message } }); }
+    return;
+  }
   if (message.method === "execute_tool") {
-    if (typeof id !== "string" || !id) return answer(client, id ?? null, { error: { code: "bad_request", message: "execute_tool needs a tool_use_id" } });
-    if (pending.has(id)) return answer(client, id, { error: { code: "bad_request", message: `${id} is already running` } });
-    if (typeof message.params?.name !== "string") return answer(client, id, { error: { code: "bad_request", message: "execute_tool needs params.name" } });
-    pending.set(id, client);
+    if (typeof id !== "string" || !id) return answer(client, id, { error: { code: "bad_request", message: "execute_tool needs a tool_use_id" } });
+    if (!reserve(client, id, "execute_tool")) return;
     try { toExtension(message); } catch (error) { pending.delete(id); answer(client, id, { error: { code: "too_large", message: error.message } }); }
     return;
   }
@@ -108,7 +140,7 @@ function fromClient(client, message) {
     try { toExtension(message); } catch (error) { log(`could not pass on a tool_response: ${error.message}`); }
     return;
   }
-  answer(client, id ?? null, { error: { code: "bad_request", message: `${message.method} isn't sent to the host` } });
+  answer(client, id, { error: { code: "bad_request", message: `${message.method} isn't sent to the host` } });
 }
 
 function shutdown(reason) {
@@ -124,6 +156,15 @@ function shutdown(reason) {
 let server;
 try {
   prepareDir();
+  const allowedOrigins = allowedOriginsFromEnv(process.env, EXTENSION_ID);
+  if (!origin || !allowedOrigins.includes(origin)) {
+    throw new Error(`refusing origin ${origin ?? "(none)"}; allowed origins: ${allowedOrigins.join(", ")}`);
+  }
+  if (process.env.OPENCLAUDE_CHROME_MAX_PENDING !== undefined) {
+    const value = Number(process.env.OPENCLAUDE_CHROME_MAX_PENDING);
+    if (!Number.isInteger(value) || value < 1 || value > MAX_PENDING) throw new Error(`OPENCLAUDE_CHROME_MAX_PENDING must be 1-${MAX_PENDING}.`);
+    pendingLimit = value;
+  }
   try { fs.unlinkSync(socketPath); } catch {}
   server = net.createServer((client) => {
     clients.add(client);

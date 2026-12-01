@@ -52,6 +52,7 @@ the reason this repo is the right starting point for a universal harness:
 | Harness settings page | Numeric/URL fields for dsh rows with reset-to-default | Keep |
 | Fake-model loopback test rig | Scripted Anthropic-Messages model proving full turns with no key/network — the pattern every new adapter test reuses | Yes — foundation for Part 1 tests |
 | DeepSeek account flows (device-code/browser login, plan meters, privacy toggles) | Built-in-core specifics | Keep as one provider among many |
+| Attached-service agent tools (client-mcp relay) | On an attached OpenCode service, the app hosts its own MCP server over `GET /api/experimental/client-mcp` (scoped by `location[directory]`) so the model can drive the native Preview pane | Yes — this is what makes the free-key attached service usable |
 
 ## 3. IMPROVEMENTS — scope inside the extra parts
 
@@ -117,6 +118,7 @@ Ranked; each is small, concrete, and preserves the §1 invariants.
    `OpenCode-Integration.md`.
 2. **Local models in v1:** Yes — Ollama/LM Studio shipped (P2) as keyless
    first-class presets through the OpenAI-compatible adapter path.
-3. **Branding:** Keep **"OpenClaude Desktop"**.
+3. **Branding:** **Agentic Studio** — renamed from **"OpenClaude Desktop"** on
+   2026-12-01; the data folder keeps the old name so existing sessions carry over.
 4. **Windows computer use:** Build a Win32 driver in Part 3 (not just a "macOS only" row).
 5. **`old-2.31226.0/`:** Commit the deletion → done, `0dee8b0`.

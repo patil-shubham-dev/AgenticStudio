@@ -1,4 +1,4 @@
-// Windows x64 build of OpenClaude Desktop: `npm run package:win`.
+// Windows x64 build of Agentic Studio: `npm run package:win`.
 //
 // 1. build/icon.ico from build/icon.iconset (PNG-compressed ICO entries, which Windows Vista and later read);
 // 2. electron-packager for win32/x64 into a short temp staging folder (resedit edits the exe's icon and version
@@ -10,10 +10,10 @@
 //    with its platform packages swapped for the win32-x64 ones of a `npm ci --os=win32 --cpu=x64` install
 //    (releases/harness-win32-x64, made by this script when missing). Symlinks are copied as files: a zip
 //    extracted by Explorer has none;
-// 4. releases/OpenClaude-Desktop-<version>-win32-x64-setup.exe: per-user NSIS installer (Start Menu and optional
+// 4. releases/Agentic-Studio-<version>-win32-x64-setup.exe: per-user NSIS installer (Start Menu and optional
 //    desktop shortcuts, launch after install, Add/Remove Programs entry, branded uninstaller that asks before
 //    deleting user data). Set OPENCLAUDE_SKIP_INSTALLER=1 to build only the portable zip;
-// 5. releases/OpenClaude-Desktop-<version>-win32-x64.zip (portable: unzip, run OpenClaude Desktop.exe).
+// 5. releases/Agentic-Studio-<version>-win32-x64.zip (portable: unzip, run Agentic Studio.exe).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -133,7 +133,7 @@ const [packedDir] = await withRenameRetries(() => packager({
   // tree (with its just-written app.asar) is the rename Windows scanners most often block.
   tmpdir: false,
   icon: path.join(root, 'build/icon.ico'), appVersion: pkg.version, buildVersion: pkg.version,
-  appCopyright: 'OpenClaude Desktop contributors',
+  appCopyright: 'Agentic Studio contributors',
   win32metadata: { CompanyName: identity.PUBLISHER, ProductName: NAME, FileDescription: NAME, InternalName: NAME, OriginalFilename: EXE_NAME },
   ignore: [
     new RegExp(`^/src/(?!${keepSrc}\\.mjs$)`),
@@ -224,7 +224,7 @@ if (fs.existsSync(finalAppDir)) {
 await moveTree(appDir, finalAppDir, { dereference: true });
 
 step('zip');
-const zip = path.join(releases, `OpenClaude-Desktop-${pkg.version}-win32-x64.zip`);
+const zip = path.join(releases, `Agentic-Studio-${pkg.version}-win32-x64.zip`);
 if (fs.existsSync(zip)) console.log(`replacing existing ${zip}`);
 // Windows ships bsdtar as tar.exe; it understands long paths (unlike Explorer's zip extraction, which is why the
 // README asks for a short folder). `-a` picks the zip format from the output extension.

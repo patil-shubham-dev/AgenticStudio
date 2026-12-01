@@ -4,7 +4,7 @@
 // src/layout-command-model.mjs there) and answers with the outcome and the layout.
 // ctx.layout: { run({ kind, targetSessionId?, collapsed? }) → { outcome, reason?, paneIndex?, layout } }  (main.cjs)
 //
-// Claude Desktop lets the agent show "self" or a session it started with start_session. OpenClaude Desktop's agents
+// Claude Desktop lets the agent show "self" or a session it started with start_session. Agentic Studio's agents
 // start no sessions of their own, so the target is the calling session; any other session is the user's to arrange.
 export const group = "window";
 

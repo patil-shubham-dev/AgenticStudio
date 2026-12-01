@@ -89,4 +89,5 @@ configured key:
    target) — plus the **OpenCode v2.2.6 backend** as a zero-key provider source
    (`OpenCode-Integration.md`).
 2. Local models: Ollama/LM Studio shipped (P2) as keyless presets via the OpenAI-compatible path.
-3. Branding: keep "OpenClaude Desktop".
+3. Branding: **Agentic Studio** — renamed from "OpenClaude Desktop" on
+   2026-12-01; the data folder keeps the old name so existing sessions carry over.

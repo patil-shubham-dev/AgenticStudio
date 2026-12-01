@@ -1,6 +1,6 @@
 # NOTICE
 
-This repository (OpenClaude Desktop) is an independent client. It drives the
+This repository (Agentic Studio, formerly OpenClaude Desktop) is an independent client. It drives the
 OpenCode agent through its published HTTP interface; it does not copy or
 redistribute OpenCode source code.
 

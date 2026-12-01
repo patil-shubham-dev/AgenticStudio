@@ -9,7 +9,10 @@ const {
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
+const APP_ICON_PATH = path.join(__dirname, "../build/icon.iconset/icon_256x256.png");
+const appIconOption = () => process.platform === "win32" && fs.existsSync(APP_ICON_PATH) ? { icon: APP_ICON_PATH } : {};
 const { hostPath } = require("./host-path.cjs");
+const { PRODUCT_NAME, APP_ID, DATA_DIR_NAME } = require("./app-identity.cjs");
 const os = require("node:os");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
@@ -40,7 +43,7 @@ const { createTerminalService } = require("./terminal-service.cjs");
 // Sessions with a running turn or workflow (quit-guard.cjs), fed from receive() and emit().
 const liveWork = createLiveWork({ getConfig: () => config });
 // The running core's own saved-workflow folders (descriptor workflowFolders: Qwen's .qwen/workflows), read and written
-// beside .claude/workflows by OpenClaude Desktop's workflow engine, so a script saved by either engine is found by both.
+// beside .claude/workflows by Agentic Studio's workflow engine, so a script saved by either engine is found by both.
 const coreWorkflowFolders = () => { const folders = coreForEngine(client?.serverInfo?.engine).workflowFolders; return Array.isArray(folders) ? [...folders] : []; };
 // Sessions whose core goal is working (thread/goal/updated status active), so quitting can pause them first.
 const activeGoals = new Set();
@@ -82,8 +85,16 @@ const filePreviewFrames = createFilePreviewFrames();
 // R4g-mcp MA-3: the MCP App sandbox proxy page (mcp-app-sandbox.cjs); privileged in the same single call.
 const { SCHEME: MCP_APP_SANDBOX_SCHEME, createMcpAppSandbox, guardSandboxPermissions } = require("./mcp-app-sandbox.cjs");
 const mcpAppSandbox = createMcpAppSandbox();
-const { renameSyncRetry } = require("./fs-paths.cjs");
-require("electron").protocol.registerSchemesAsPrivileged([{ scheme: FILE_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }, { scheme: MCP_APP_SANDBOX_SCHEME, privileges: { standard: true, secure: true } }]);
+const { MEDIA_SCHEME } = require("./media-protocol.cjs");
+const { createMediaHandler, createMediaHandleStore } = require("./media-protocol.cjs");
+const { createDeepLinkRouter, deepLinkEvent, continueActivityUrl, deepLinkRegistrationPolicy, DEEP_LINK_SCHEMES, isDeepLink } = require("./deep-links.cjs");
+const { pathInside, assertLocalPath, renameSyncRetry } = require("./fs-paths.cjs");
+const { workspaceProblem, resolveWorkspace, samePath, findKnownPath } = require("./workspace-paths.cjs");
+require("electron").protocol.registerSchemesAsPrivileged([
+  { scheme: FILE_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: MCP_APP_SANDBOX_SCHEME, privileges: { standard: true, secure: true } },
+  { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
 const { createFilesWatch } = require("./files-watch.cjs");
 const { readEditableFile, writeFile: writeEditedFile } = require("./file-editor.cjs");
 const {createImageOperations}=require('./image-files.cjs');
@@ -110,12 +121,15 @@ const observedThreadCwds = new Set();
 // pick may make the session folder (main 'folder' with a path).
 const recentFolderPaths = new Set();
 let detectedProjects = null;
+// Why a folder cannot be the workspace, or null when it can: workspace-paths.cjs keeps the message and the
+// Windows case rules in one place. The chosen folder is the only workspace this app runs in; a saved one that is
+// gone is reported to the window, never silently replaced by the home folder or an invented Documents folder.
+let workspaceError = null;
 function workspaceQueryRoot(cwd) {
   const requested = typeof cwd === "string" && cwd ? cwd : config.cwd;
   const known = [config.cwd, ...approvedWorkspaceRoots, ...observedThreadCwds,
     ...Object.values(config.threadMetadata || {}).map(meta => meta?.cwd)];
-  if (!known.includes(requested)) throw new Error("Unknown workspace directory.");
-  return requested;
+  return resolveWorkspace(requested, known);
 }
 // A worktree session compares against the branch it was created from; every
 // other local session uses the inferred default (official baseIsResolvedDefault).
@@ -164,9 +178,17 @@ function githubIssues() {
 const { recordActivity, readableLedger, ledgerStats, statsShape, statsCoreKey, keptCodeStats } = require("./activity.cjs");
 const { workspaceGitStatus, workspaceGitDiff, workspaceGitComparison, workspaceGitCommits, workspaceGitBranches, workspaceGitImage, workspaceGitFilePatch } = require("./git-status.cjs");
 const { porcelainEntries, wouldBranchSwitchConflict } = require("./branch-switch.cjs");
-app.setName("OpenClaude Desktop");
+app.setName(PRODUCT_NAME);
+// Same ID as the installer records (scripts/win-installer.mjs): taskbar grouping and
+// notifications then match the Start Menu shortcut instead of the exe path.
+if (process.platform === "win32") app.setAppUserModelId(APP_ID);
 if (process.env.CODE_DESKTOP_DATA)
   app.setPath("userData", process.env.CODE_DESKTOP_DATA);
+else
+  // The app shipped as OpenClaude Desktop before the 2026 rename. Keep the folder it
+  // created (and the installer's uninstaller still points at) so sessions, settings,
+  // and sign-ins survive the new name.
+  app.setPath("userData", path.join(app.getPath("appData"), DATA_DIR_NAME));
 // Windows / Linux: one app per data folder (the lock is keyed by userData, so a CODE_DESKTOP_DATA test launch has its
 // own). Closing the window only hides it there and there is no Dock "activate", so a second launch from the Start
 // menu or taskbar would otherwise start a second app with its own cores writing the same config; it hands over to
@@ -225,7 +247,7 @@ async function clearCacheAndRestart(window) {
   if (clearingCache) return clearingCache;
   clearingCache = (async () => {
     const t = (source, values) => i18n ? i18n.t(source, values) : source;
-    const options = { type: "question", message: t("Clear cached web content and restart OpenClaude Desktop?"),
+    const options = { type: "question", message: t("Clear cached web content and restart Agentic Studio?"),
       detail: t("You stay signed in. Open conversations and tasks are kept; the app closes and reopens."),
       buttons: [t("Cancel"), t("Clear and restart")], defaultId: 0, cancelId: 0, noLink: true };
     const { response } = window && !window.isDestroyed() ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
@@ -293,7 +315,7 @@ const {resolveWorkflowSettings,workflowRunnerEnv,workflowEngineFor}=require("./p
 let workflowToolService;
 // Managed settings (an administrator's hard limits): {disableWorkflows: true} turns Dynamic workflows off for good
 // (Claude Code's managed disableWorkflows). CODE_DESKTOP_MANAGED_SETTINGS names another file (tests).
-const MANAGED_SETTINGS = process.env.CODE_DESKTOP_MANAGED_SETTINGS || (process.platform === "darwin" ? "/Library/Application Support/OpenClaude Desktop/managed-settings.json" : process.platform === "win32" ? path.join(process.env.ProgramData || "C:\\ProgramData", "OpenClaude Desktop", "managed-settings.json") : "/etc/code-desktop/managed-settings.json");
+const MANAGED_SETTINGS = process.env.CODE_DESKTOP_MANAGED_SETTINGS || (process.platform === "darwin" ? path.join("/Library/Application Support", DATA_DIR_NAME, "managed-settings.json") : process.platform === "win32" ? path.join(process.env.ProgramData || "C:\\ProgramData", DATA_DIR_NAME, "managed-settings.json") : "/etc/code-desktop/managed-settings.json");
 let managedCache = { at: 0, value: {}, error: null };
 function managedSettings() {
   if (Date.now() - managedCache.at < 5000) return managedCache.value;
@@ -314,7 +336,7 @@ const workflowSettings = () => {
   return resolveWorkflowSettings({ config: config || {}, env: process.env, managed: managedSettings(), parallelism: os.availableParallelism?.() ?? os.cpus().length, coreId, models });
 };
 /**
- * How OpenClaude Desktop's runner gets an agent's structured result from the running core: undefined — Codex's StructuredOutput
+ * How Agentic Studio's runner gets an agent's structured result from the running core: undefined — Codex's StructuredOutput
  * dynamic tool (a native core); "outputSchema" — turn/start outputSchema only (the DeepSeek Harness, OpenCode/MiMo: no
  * dynamic tools); false — no structured output (ZCode, the ACP agents). Both of the latter ask for JSON in the prompt.
  */
@@ -368,7 +390,7 @@ const {createInstructionsService} = require("./instructions-service.cjs");
 const { createPersonaImage } = require("./persona-image.cjs");
 const { createModelSettings } = require("./model-settings.cjs");
 const { createCustomCommands } = require("./custom-commands.cjs");
-// OpenClaude Desktop's own MCP server for every core (agent-tools-host.cjs: tool modules in ./agent-tools, a private socket)
+// Agentic Studio's own MCP server for every core (agent-tools-host.cjs: tool modules in ./agent-tools, a private socket)
 // and the Preview pane's browser and dev servers (preview-service.cjs). The tools act on the calling session only.
 const { createAgentToolsHost } = require("./agent-tools-host.cjs");
 const { createAgentToolApproval } = require("./agent-tool-approval.cjs");
@@ -376,6 +398,8 @@ const { createPreviewService } = require("./preview-service.cjs");
 const { createTaskBacklog, publicItem: publicBacklogItem, folderKey: taskBacklogFolderKey } = require("./task-backlog.cjs");
 const { sessionErrorPatch } = require("./session-attention.cjs");
 let previewService = null;
+// devtools-mcp/: the chrome-devtools MCP server every core gets, on the preview tabs (created with previewService).
+let devtoolsMcp = null;
 const agentToolSession = (id) => {
   if (typeof id !== "string" || !config || ![...config.threadIds, ...config.archivedThreadIds].includes(id)) return null;
   const cwd = config.threadMetadata[id]?.cwd;
@@ -398,7 +422,7 @@ const agentToolApproval = createAgentToolApproval({ dialog, t: (source, values) 
     return { title, folder, shown: window ? windowRegistry.windowsShowing(session?.id).includes(window) : null };
   } });
 // Settings › Code › Preview: "Let DeepSeek use the preview" (unset reads as on).
-// Code › Dynamic workflows: the Workflow tool only while workflows are on and the running core uses OpenClaude Desktop's engine.
+// Code › Dynamic workflows: the Workflow tool only while workflows are on and the running core uses Agentic Studio's engine.
 // R4g-mcp MA-2: the built-in visualize tools (agent-tools/visualize.mjs, official GrowthBook 3444158716) are on by D35 (unset reads as on).
 // computer-use: Settings › System › Computer use (config.agentComputerUse; unset reads as on).
 const agentToolGroupEnabled = (group) => group === "computer-use" ? config?.agentComputerUse !== false : group === "workflow" ? (() => { try { return workflowSettings().enabled && currentWorkflowEngine() === "codeDesktop"; } catch { return false; } })() : group === "visualize" ? config?.agentVisualize !== false : group !== "preview" || config?.agentPreview !== false;
@@ -746,7 +770,7 @@ async function agentToolCard(session, request = {}, { signal, call } = {}) {
 }
 /**
  * Whether the running core's agents keep working after the turn that started them ends (background sub-agents and
- * workflow agents: DeepSeek, Kimi, Qwen, OpenCode, …) and make their OpenClaude Desktop tool calls as the session without
+ * workflow agents: DeepSeek, Kimi, Qwen, OpenCode, …) and make their Agentic Studio tool calls as the session without
  * naming their own thread: capabilities.backgroundAgents, else every core but a native one. Codex names the calling
  * thread on every call instead (agent-tools-host.cjs cancelThread).
  */
@@ -755,7 +779,7 @@ function coreKeepsBackgroundAgents(owner = client) {
   try { reported = coreCapabilities(owner?.serverInfo ?? null).backgroundAgents; kind = coreForEngine(owner?.serverInfo?.engine).kind; } catch { reported = undefined; }
   return typeof reported === "boolean" ? reported : kind !== "native";
 }
-/** An OpenClaude Desktop tool call whose approval card must not expire with the session's turn: a sub-agent's, or any call
+/** An Agentic Studio tool call whose approval card must not expire with the session's turn: a sub-agent's, or any call
  * on a core whose background agents outlive the turn (their calls are cancelled when the work they belong to stops). */
 function agentToolCallOutlivesTurn(call, owner = client) {
   return call?.subAgent === true || coreKeepsBackgroundAgents(owner);
@@ -777,7 +801,7 @@ function agentToolServedToCore(tool, owner = client, session = null) {
   if (tool.native === "WebFetch" && codexWebSearchOn(owner, session)) return false;
   return !(Array.isArray(native) && native.includes(tool.native));
 }
-// The web_search each Codex session runs with, by the identity its OpenClaude Desktop server names (a start token, then the
+// The web_search each Codex session runs with, by the identity its Agentic Studio server names (a start token, then the
 // thread id too): Settings › Code › Web search's thread override, else config.toml's (config/read), recorded when the
 // thread/start|resume request is decorated, before Codex starts the thread's server and lists its tools.
 const codexWebSearchModes = new Map();
@@ -804,7 +828,7 @@ const agentTools = createAgentToolsHost({
   // Codex never reads the list again after a session starts (it ignores tools/list_changed, and config/mcpServer/reload
   // doesn't re-list either): it is offered every group that could apply, so turning Dynamic workflows or the preview
   // on reaches its open sessions; a call while one is off is refused with the setting's name. Its Workflow tool is
-  // listed only while OpenClaude Desktop's engine runs its workflows (always, for Codex). The bridges whose agents ignore
+  // listed only while Agentic Studio's engine runs its workflows (always, for Codex). The bridges whose agents ignore
   // the notice reopen their sessions instead (codeDesktop/appTools/changed, sent below).
   isGroupListed: (group) => {
     let native = false;
@@ -821,7 +845,7 @@ const agentTools = createAgentToolsHost({
   prefersSharedTool: (tool, server) => tool.group === "computer-use" && computerUseServesDisplayTools(server?.session ?? null),
   requestApproval: (session, request, options) => agentToolAsk(session, request, options),
   // Codex's /review delegate keeps the session's MCP servers (codex-rs core/src/tasks/review.rs clones the config with
-  // approvals off and a read-only sandbox, which OpenClaude Desktop's own tools aren't under): while a session is reviewing,
+  // approvals off and a read-only sandbox, which Agentic Studio's own tools aren't under): while a session is reviewing,
   // only the tools that read pass, and nothing asks (the Review dialog promises a read-only review without prompts).
   refuseCall: (session, tool) => sessionOperations.isReviewing(session?.id) && !REVIEW_APP_TOOLS.has(tool)
     ? `${tool} isn’t available during a review: a review only reads. Finish the review; the user can ask for changes afterwards.` : null,
@@ -993,7 +1017,7 @@ function runAgentLayoutCommand(sessionId, command) {
 }
 agentTools.provide("layout", (session) => ({ run: (command) => runAgentLayoutCommand(session.id, command) }));
 // Computer use (agent-tools/computer-use.mjs): the session's grants and windows live in `computerUse` above;
-// The Claude in Chrome equivalent (agent-tools/browser.mjs): the OpenClaude Desktop Bridge extension in the user's
+// The Claude in Chrome equivalent (agent-tools/browser.mjs): the Agentic Studio Bridge extension in the user's
 // Chrome, reached through its native host (electron/browser/). One connection for every session; each session allows
 // sites one at a time on its approval card (the "chrome-site" kind; Bypass permissions allows them without asking).
 const chromeBridge = require("./browser/chrome-bridge-service.cjs").createChromeBridgeService();
@@ -1395,6 +1419,12 @@ async function stageAttachment(payload) {
   await fs.promises.writeFile(target, bytes, { flag: "wx" });
   return { path: target, name: path.basename(target), size: bytes.length, type };
 }
+// w13-chatfn-attachments: the documents convert-document may read are the ones the user chose in this app session:
+// the Open dialog's paths ("attachments") and the paths preload's pathForFile read off a dropped / pasted File
+// ("desktop:attachment-path", sent by preload itself; the page cannot reach that channel). attachments:inspect never
+// grants: its paths come from the page.
+const userStagedDocuments = require("./document-convert.cjs").createStagedPaths();
+ipcMain.on("desktop:attachment-path", (_event, filePath) => { userStagedDocuments.grant(filePath); });
 // View > Hide/Show Sidebar label follows the persisted state (index.chunk-ChZ67Jhw.js _Nr/gNr).
 // Go > Back/Forward enabled state (index.chunk-D6ATlqeD.js xyr/Syr), reported
 // by the renderer's history and carried into every template rebuild.
@@ -1617,7 +1647,7 @@ const knownSavedWorkflowPaths = new Set();
 // Codex sends them at initialize, often before the window listens, so init/reconnect hand them to the renderer too.
 let connectionNotices = [];
 // /btw on a native core (native-side-chat.cjs): Codex's own ephemeral side-conversation fork.
-// The fork's OpenClaude Desktop server works for the parent session with that session's own credential (so it can name no
+// The fork's Agentic Studio server works for the parent session with that session's own credential (so it can name no
 // other), and offers only the tools that read the session's terminal and preview: a side question never runs a
 // command, opens a card in the main thread or changes the session (Codex /side: non-mutating inspection only).
 // A review (Codex review/start) reads too: the side chat's tools, plus the session list and ReportFindings.
@@ -1631,7 +1661,7 @@ const nativeSideChat = createNativeSideChat({ getClient: () => client, emit: (ev
       [`mcp_servers.${agentTools.SERVER_NAME}.enabled_tools`]: SIDE_CHAT_APP_TOOLS } };
   } });
 // Codex's automatic session titles (native-thread-title.cjs): a hidden ephemeral thread per title, every MCP server
-// off (OpenClaude Desktop's own too: the launch flag adds it).
+// off (Agentic Studio's own too: the launch flag adds it).
 const nativeThreadTitles = createNativeThreadTitles({ getClient: () => client,
   ownServers: (owner) => agentTools.socketPath && coreForEngine(owner?.serverInfo?.engine).kind === "native" && coreTakesAgentTools(owner) ? [agentTools.SERVER_NAME] : [],
   context: () => ({ chatgpt: accountOperations?.accountSnapshot?.()?.account?.type === "chatgpt", models: initial?.models || [], model: config?.model ?? null }) });
@@ -1738,7 +1768,7 @@ function receive(e) {
   safely("workflow tool", () => workflowToolService?.observe(e));
   safely("turn plan", () => turnPlanTools?.observe(e, { isSession: (id) => config.threadIds.includes(id) }).catch?.(() => {})); // turn-plan
   safely("local routines", () => localRoutines?.observe(e));
-  // A turn that ended, however it ended, cancels the OpenClaude Desktop tool calls it left waiting (Codex tells its MCP
+  // A turn that ended, however it ended, cancels the Agentic Studio tool calls it left waiting (Codex tells its MCP
   // servers neither about a stop nor about its own tool_timeout_sec giving up on a call): their approval cards close,
   // and Allow / Run can no longer start anything for a turn that is over and was told the call failed. Only the calls
   // of the thread whose turn it was: a Codex sub-agent (spawn_agent) names its own thread on its calls, and its own
@@ -2112,11 +2142,12 @@ async function openPopout({ sessionId, pane, position, bounds: requestedBounds =
   const size = restored ? { width: Math.max(minimum.width, Math.round(restored.width)), height: Math.max(minimum.height, Math.round(restored.height)) } : { ...POPOUT_DEFAULT_SIZE };
   const window = new BrowserWindow({
     ...size,
+    ...appIconOption(),
     minWidth: minimum.width,
     minHeight: minimum.height,
     x: Math.round(restored ? restored.x : wantsPosition ? position.x : parentBounds.x + (parentBounds.width - size.width) / 2),
     y: Math.round(restored ? restored.y : wantsPosition ? position.y : parentBounds.y + (parentBounds.height - size.height) / 2),
-    title: "OpenClaude Desktop",
+    title: "Agentic Studio",
     titleBarStyle: "hiddenInset",
     // A new pane window opens at the main window's zoom (CNr gives every
     // window the same level), so its lights start scaled.
@@ -2231,7 +2262,7 @@ function fileSearchRoot(sessionId, homeWorkspace) {
       const known = [config.cwd, ...approvedWorkspaceRoots,
         ...[...config.threadIds, ...config.archivedThreadIds]
           .map(id => config.threadMetadata[id]?.cwd)];
-      cwd = known.find(value => typeof value === "string" && value === homeWorkspace);
+      cwd = findKnownPath(known, homeWorkspace);
       if (!cwd) throw new Error("Unknown home workspace. Choose a folder first.");
     }
   }
@@ -2275,6 +2306,44 @@ const AUTOMATIC_UNREAD_SETTLE_MS = 400;
 // Set once desktop:call is registered: only then can a (re)created main
 // window's renderer initialise.
 let desktopReady = false;
+// The renderer acknowledges that its desktop:event listener is live and the
+// session list has loaded (main.jsx "deep-links-ready"). Until then a link or
+// a file opened from the OS waits in the queue instead of being emitted into
+// a page that cannot hear it.
+let deepLinksReady = false;
+let deepLinkRouter;
+const mediaSecret = require("node:crypto").randomBytes(32);
+const mediaHandles = createMediaHandleStore({ secret: mediaSecret, ttlMs: 10 * 60 * 1000, maxHandles: 256 });
+function mediaRootFor(sessionId) {
+  const root = config?.threadMetadata?.[sessionId]?.cwd || config?.sessionMetadata?.[sessionId]?.cwd || config?.cwd;
+  return typeof root === "string" && path.isAbsolute(root) ? root : null;
+}
+const mediaHandler = createMediaHandler({ secret: mediaSecret, handles: mediaHandles, resolveRoot: async (sessionId) => mediaRootFor(sessionId) });
+function deepLinksDisabled() { return process.env.OPENCLAUDE_DISABLE_DEEP_LINKS === "1"; }
+function deepLinkRegistrationAllowed() {
+  return deepLinkRegistrationPolicy({ isPackaged: app.isPackaged, env: process.env, config }).allowed;
+}
+function deliverDeepLink(link) { emit(deepLinkEvent(link)); if (win && !win.isDestroyed()) win.show(); }
+function acceptDeepLink(value) { return deepLinkRouter?.accept(value) ?? null; }
+// Files opened from the OS (macOS open-file, a Windows "Open with") go to the
+// window as a path; the renderer asks main to validate it through the same
+// containment check as File › Open File… before opening it.
+const pendingOpenFiles = [];
+function deliverOpenFile(file) { emit({ kind: "open-file", path: file }); if (win && !win.isDestroyed()) win.show(); }
+function acceptOpenFile(file) {
+  if (deepLinksDisabled() || typeof file !== "string" || !file.trim()) return null;
+  const resolved = path.resolve(file);
+  if (!deepLinksReady) {
+    if (pendingOpenFiles.length >= 20) pendingOpenFiles.shift();
+    pendingOpenFiles.push(resolved);
+  } else deliverOpenFile(resolved);
+  return resolved;
+}
+function flushDeepLinks() {
+  deepLinkRouter?.flush();
+  if (!deepLinksReady) return;
+  while (pendingOpenFiles.length) deliverOpenFile(pendingOpenFiles.shift());
+}
 // OLi: the main window. Its frame comes from userData/window-state.json (Sbe
 // over Dfn 1200x800, placed on the current displays), with the source's
 // minWidth 600 / minHeight 400, titleBarStyle "hidden", trafficLightPosition
@@ -2294,10 +2363,11 @@ function createMainWindow({ key = MAIN_WINDOW_KEY, layout = null, from = null, p
   const startZoom = liveContents(win) ? zoomFactorOf(win) : zoomHint();
   const window = new BrowserWindow({
     ...windowStateBounds(saved),
+    ...appIconOption(),
     ...(deferShow ? { show: false } : {}),
     minWidth: 600,
     minHeight: 400,
-    title: "OpenClaude Desktop",
+    title: "Agentic Studio",
     titleBarStyle: "hidden",
     // SBn(): the lights start where the remembered zoom puts them; the page takes that zoom when its first load
     // commits (below). A window opened beside a live main window takes that window's zoom instead (CNr: every
@@ -2341,7 +2411,7 @@ function createMainWindow({ key = MAIN_WINDOW_KEY, layout = null, from = null, p
   // T (focus) → iSi(0): the focused main window's level is re-applied, clamped, to every window with its lights.
   window.on("focus", () => { adoptMainWindow(window); applyZoom({ delta: 0 }); desktopSettings?.clearNotices?.(); });
   // A reload (⌘R) restores what the window showed: taken before the new page reports its own (empty) layout.
-  window.webContents.on("did-start-loading", () => windowRegistry.captureLaunch(window));
+  window.webContents.on("did-start-loading", () => { windowRegistry.captureLaunch(window); if (key === MAIN_WINDOW_KEY) deepLinksReady = false; });
   // index.chunk-ChZ67Jhw.js m.on("close"): unless the app is quitting the
   // close is prevented and the window hides (leaving full screen first); the
   // app keeps running and the Dock, Window > Show Main Window and the tray's
@@ -2432,11 +2502,12 @@ async function openSessionPopout({ sessionId = null, from = win, position = null
   else if (from && !from.isDestroyed()) { const parent = from.getBounds(); frame = { x: Math.round(parent.x + (parent.width - size.width) / 2), y: Math.round(parent.y + (parent.height - size.height) / 2), ...size }; }
   const window = new BrowserWindow({
     ...size,
+    ...appIconOption(),
     ...(frame ? { x: Math.round(frame.x), y: Math.round(frame.y) } : {}),
     show: false,
     minWidth: POPOUT_MIN_SIZE.width,
     minHeight: POPOUT_MIN_SIZE.height,
-    title: "OpenClaude Desktop",
+    title: "Agentic Studio",
     titleBarStyle: "hidden",
     trafficLightPosition: trafficLightPosition(1),
     backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
@@ -2462,7 +2533,7 @@ async function openSessionPopout({ sessionId = null, from = win, position = null
   window.on("enter-full-screen", fullScreenState);
   window.on("leave-full-screen", fullScreenState);
   window.on("focus", () => { adoptMainWindow(window); desktopSettings?.clearNotices?.(); });
-  window.webContents.on("did-start-loading", () => windowRegistry.captureLaunch(window));
+  window.webContents.on("did-start-loading", () => { windowRegistry.captureLaunch(window); if (key === MAIN_WINDOW_KEY) deepLinksReady = false; });
   window.on("closed", () => {
     windowRegistry.unregister(window);
     if (win === window) {
@@ -2499,10 +2570,32 @@ async function dockTargetWindow() {
   if (quitting || !desktopReady) return null;
   return openMainWindow();
 }
+deepLinkRouter = createDeepLinkRouter({ ready: () => desktopReady && deepLinksReady, disabled: deepLinksDisabled, deliver: deliverDeepLink });
+app.on("open-url", (event, url) => { event.preventDefault(); acceptDeepLink(url); });
+app.on("open-file", (event, filePath) => { event.preventDefault(); acceptOpenFile(filePath); });
+app.on("continue-activity", (event, _type, userInfo, details) => {
+  const url = continueActivityUrl(userInfo, details);
+  if (!url) return;
+  event.preventDefault();
+  acceptDeepLink(url);
+});
+for (const argument of process.argv) if (isDeepLink(argument)) acceptDeepLink(argument);
 app.whenReady().then(async () => {
   if (!singleInstance) return;
+  // Register only from the packaged app: in development Electron's own
+  // executable would become the link handler. A managed
+  // disableDeepLinkRegistration applies to this packaged build; the link
+  // itself is still forwarded if the OS starts the app with one.
+  // claude:// stays registered for links written before the rename;
+  // agentic-studio:// is the app's own scheme.
+  if (deepLinkRegistrationAllowed()) {
+    for (const scheme of DEEP_LINK_SCHEMES) {
+      try { app.setAsDefaultProtocolClient(scheme); } catch (error) { console.warn(`Deep-link registration unavailable for ${scheme}:`, error?.message ?? error); }
+    }
+  }
   require("electron").protocol.handle(FILE_PREVIEW_SCHEME, filePreviewFrames.handle);
   require("electron").protocol.handle(MCP_APP_SANDBOX_SCHEME, mcpAppSandbox.handle);
+  require("electron").protocol.handle(MEDIA_SCHEME, mediaHandler);
   // R4g review fix: the MCP App frames get no device permissions (2.42304.0 defaultSession handlers refuse them).
   guardSandboxPermissions(require("electron").session.defaultSession);
   const preferences = await import("./preferences.mjs");
@@ -2569,10 +2662,11 @@ app.whenReady().then(async () => {
   } catch {
     config = {};
   }
-  const workspace = path.join(app.getPath("documents"), "OpenClaude Desktop");
-  fs.mkdirSync(workspace, { recursive: true });
+  // No folder is created for the user and none is assumed: a fresh profile starts with an empty workspace,
+  // and the New session card asks for a folder (blocking the send) instead of this app picking the home
+  // folder or inventing one under Documents, where the agent's tools would run outside the user's choice.
   config = {
-    cwd: workspace,
+    cwd: "",
     // shared-7 xh bi("userThemeMode","auto"): new profiles follow the system.
     theme: DEFAULT_THEME,
     model: "",
@@ -2629,7 +2723,7 @@ app.whenReady().then(async () => {
   if (coreModels) config.coreModels = coreModels; else delete config.coreModels;
   // Imported cores, then the chosen core (config.core), before the first spawn; the menus name its assistant.
   extensionPacks.load();
-  // A bundled pack added from an older OpenClaude Desktop is replaced by this app's newer copy (its pinned agent release).
+  // A bundled pack added from an older Agentic Studio is replaced by this app's newer copy (its pinned agent release).
   await extensionPacks.upgradeBundled().catch((error) => console.warn("Bundled pack update failed:", error?.message ?? error));
   // Codex became a bundled Extension Pack: a choice of it made before (or of any bundled pack not added yet) adds that
   // pack now, so the choice holds instead of falling back to DeepSeek.
@@ -2654,8 +2748,11 @@ app.whenReady().then(async () => {
         if (process.platform === "win32") try { window.setTitleBarOverlay(windowsTitleBarOverlay(nativeTheme.shouldUseDarkColors)); } catch {}
       }
   });
-  if (!fs.existsSync(config.cwd)) config.cwd = workspace;
-  approvedWorkspaceRoots.add(config.cwd);
+  // A saved folder that is gone, is not a directory, or cannot be read is left as it was chosen: the
+  // window shows init's workspaceError, the bridge refuses new sessions there with the same reason, and
+  // picking a folder replaces it. Only an accessible folder is approved for workspace queries.
+  workspaceError = workspaceProblem(config.cwd);
+  if (config.cwd && !workspaceError) approvedWorkspaceRoots.add(config.cwd);
   // The agent tools channel is up before the first core spawns (connect() runs on the renderer's init); every core
   // then gets its variables, and a Codex child the -c overrides (codex.cjs setAgentToolsLaunch).
   previewService = createPreviewService({
@@ -2694,15 +2791,19 @@ app.whenReady().then(async () => {
   });
   windowRegistry.onWindowClosed((window) => previewService?.windowClosed(window));
   try { await agentTools.start(); } catch (error) { console.warn(`Agent tools unavailable: ${error?.message ?? error}`); }
+  // devtools-mcp/: the chrome-devtools server runs on the same preview tabs (index.cjs). Its proxy starts at the first
+  // core spawn (beforeSpawn below), so the definition it computes is in that spawn's environment.
+  devtoolsMcp = require("./devtools-mcp/index.cjs").createDevtoolsMcp({ previewService, enabled: () => agentToolGroupEnabled("preview") });
   // A failed start leaves no channel (agent-tools-host.cjs): each later core spawn tries again, so the next one has it.
-  require("./codex.cjs").setAgentToolsLaunch(() => {
+  require("./codex.cjs").setAgentToolsLaunch(devtoolsMcp.wrapLaunch(() => {
     if (!agentTools.socketPath && !quitting) agentTools.start().catch((error) => console.warn(`Agent tools unavailable: ${error?.message ?? error}`));
     return { env: agentTools.launchEnv(), codexArgs: agentTools.codexArgs() };
-  });
+  }));
   // The first spawn of any client (often the Home stats card's, before connect() runs) waits for Settings › Models'
   // launch: a saved Codex custom endpoint's -c args and the exported keys. Once: connect() refreshes it after that.
   let launchPrepared = null;
-  require("./codex.cjs").setBeforeSpawn(() => (launchPrepared ??= Promise.resolve().then(() => modelSettings.ready?.()).catch((error) => { console.warn("Couldn’t prepare the core launch:", error?.message ?? error); })));
+  // The chrome-devtools proxy starts here too (lazily: the first core spawn), so its server is in that spawn's launch.
+  require("./codex.cjs").setBeforeSpawn(() => (launchPrepared ??= Promise.resolve().then(() => modelSettings.ready?.()).catch((error) => { console.warn("Couldn’t prepare the core launch:", error?.message ?? error); }).then(() => devtoolsMcp?.start().catch(() => null))));
   client = new CodexClient();
   client.on("event", receive);
   const firstClient = client;
@@ -2745,11 +2846,11 @@ app.whenReady().then(async () => {
   workflowToolService=createWorkflowToolService({workflowService,getConfig:()=>config,settings:workflowSettings,customPrompt:()=>instructionsService.customPromptActive(),dataRoot:path.join(app.getPath("userData"),"sessions"),home:os.homedir(),
     updateConfig:patch=>{config={...config,...patch};save();emitConfig();},
     requestApproval:(session,request,options)=>agentToolAsk(session,request,options),
-    // A session's ultracode/size reminder state, kept with OpenClaude Desktop's own session metadata so a relaunch still sends
+    // A session's ultracode/size reminder state, kept with Agentic Studio's own session metadata so a relaunch still sends
     // "Ultracode is off" when the core's history says it was on (thread metadata is replaced by the core's).
     reminderStore:{get:id=>config?.sessionMetadata?.[id]?.workflowReminders,set:(id,state)=>{if(!config?.threadIds?.includes(id))return;config.sessionMetadata??={};config.sessionMetadata[id]={...(config.sessionMetadata[id]??{}),workflowReminders:state};save();}},
     core:()=>({structuredOutput:runnerStructuredOutput(),workflowFolders:coreWorkflowFolders()}),
-    // The ultracode reminders name the tool that runs this session's workflows: OpenClaude Desktop's Workflow tool, or on the
+    // The ultracode reminders name the tool that runs this session's workflows: Agentic Studio's Workflow tool, or on the
     // core's own engine its own tool (descriptor workflowTool, e.g. ZCode's CreateWorkflow after its skill).
     workflowTool:()=>{if(currentWorkflowEngine()!=="native")return {engine:"codeDesktop",...(agentToolsDeferred().includes("workflow")?{deferred:true}:{})};const tool=coreForEngine(client?.serverInfo?.engine).workflowTool;return {engine:"native",...(tool&&typeof tool==="object"?{name:tool.name,skill:tool.skill}:{})};},
     validateAccess:async()=>{const owner=client;const {validateBypassRequest}=await import("./permission-policy.mjs");await validateBypassRequest({sandbox:"danger-full-access"},()=>config,()=>owner.request("configRequirements/read",{}));},
@@ -2971,7 +3072,7 @@ app.whenReady().then(async () => {
         if (["thread/start", "thread/resume", "turn/start", "codeDesktop/thread/permissions", "codeDesktop/commands/execute"].includes(p.method) && params.codeDesktop && typeof params.codeDesktop === "object") {
           // Settings › Code › Dynamic workflows › Workflow engine: the core's own workflow tool only while its own engine is chosen.
           const workflowsOn = workflowSettings().enabled;
-          // dynamicWorkflows false: the bridge withholds its own workflow tool (off, or OpenClaude Desktop's engine chosen).
+          // dynamicWorkflows false: the bridge withholds its own workflow tool (off, or Agentic Studio's engine chosen).
           params.codeDesktop = { ...params.codeDesktop, dynamicWorkflows: workflowsOn && currentWorkflowEngine() === "native" };
         }
         if (["codeDesktop/workflow/stop", "codeDesktop/workflow/member", "codeDesktop/workflow/pause", "codeDesktop/workflow/resume", "codeDesktop/workflow/artifact", "codeDesktop/workflow/settings"].includes(p.method) && (typeof params.threadId !== "string" || !config.threadIds.includes(params.threadId))) throw new Error("Unknown session.");
@@ -3268,8 +3369,45 @@ app.whenReady().then(async () => {
         else if (p.method === "thread/delete") emitSessionList("deleted", params.threadId);
         return result;
   }
+  // File › Open File… and a path the OS opened: one containment check, so a
+  // shell event cannot escape the folder the dialog would have scoped to.
+  async function resolveOpenedFile(filePath, insidePath) {
+    if (typeof filePath !== "string" || !filePath || !path.isAbsolute(filePath)) throw new Error("Invalid file.");
+    assertLocalPath(filePath, {}, "The file");
+    const file = await fs.promises.realpath(filePath);
+    const inside = typeof insidePath === "string" && path.isAbsolute(insidePath) ? await fs.promises.realpath(insidePath).catch(() => insidePath) : null;
+    if (inside && pathInside(inside, file)) return { path: file, folder: inside, inside: true };
+    const folder = path.dirname(file);
+    await fileSearch.cancelAll();
+    config.cwd = folder;
+    workspaceError = null;
+    approvedWorkspaceRoots.add(folder);
+    save();
+    return { path: file, folder, inside: false };
+  }
   ipcMain.handle("desktop:call", async (e, action, p = {}) => {
     const senderKind = validSender(e, action);
+    // The renderer's listener is installed and its session list is loaded:
+    // release the links and file paths the OS handed us during startup.
+    if (action === "deep-links-ready") {
+      if (senderKind !== "primary") throw new Error("Untrusted renderer.");
+      deepLinksReady = true;
+      flushDeepLinks();
+      return { ready: true };
+    }
+    // An isolated frame (a deliverable card in a sandboxed MCP App) asks for a
+    // short-lived claude-media:// handle instead of a file:// path.
+    if (action === "media-url") {
+      const sessionId = p?.sessionId;
+      if (typeof sessionId !== "string" || !(config?.threadIds ?? []).includes(sessionId)) throw new Error("Unknown session.");
+      if (typeof p.path !== "string" || !path.isAbsolute(p.path)) throw new Error("Invalid file.");
+      assertLocalPath(p.path, {}, "The file");
+      const root = mediaRootFor(sessionId);
+      if (!root) throw new Error("This session has no folder.");
+      const [realRoot, realFile] = await Promise.all([fs.promises.realpath(root).catch(() => null), fs.promises.realpath(p.path)]);
+      if (!realRoot || !pathInside(realRoot, realFile)) throw new Error("The file is outside this session’s folder.");
+      return mediaHandles.create(realFile).url;
+    }
     // The Preview pane (preview-service.cjs validates each action; the sender is the pane's own window).
     if (typeof action === "string" && action.startsWith("preview-")) {
       if (!previewService) throw new Error("The preview isn’t ready yet.");
@@ -3477,6 +3615,9 @@ app.whenReady().then(async () => {
             host: { home: os.homedir(), platform: process.platform },
             account: accountOperations.accountSnapshot(),
             config,
+            // The chosen folder is gone or unreadable (workspaceProblem): the home page says so and keeps
+            // asking for a folder; nothing falls back to another directory.
+            workspaceError,
             fullScreen: (windowRegistry.windowForSender(e.sender) ?? win).isFullScreen(),
             zoomFactor: zoomFactorOf(windowRegistry.windowForSender(e.sender) ?? win),
             // What this window showed (relaunch, or the session it was opened for): main.jsx restores it.
@@ -3499,6 +3640,7 @@ app.whenReady().then(async () => {
             error: error.message,
             extensionCores: extensionPacks.descriptors(),
             config,
+            workspaceError,
             models: [],
             coworkEnabled: COWORK_ENABLED,
           };
@@ -3544,7 +3686,7 @@ app.whenReady().then(async () => {
         }
         const owner = client, stopMark = turnEndSeq;
         const sent = interruptTurn(owner, p);
-        // Stop closes the session's waiting OpenClaude Desktop tool sheets at once (the core's turn/completed follows): the
+        // Stop closes the session's waiting Agentic Studio tool sheets at once (the core's turn/completed follows): the
         // calls of the turn it stops (a Codex sub-agent's go on, as Codex keeps the sub-agent running).
         if (typeof p?.threadId === "string" && config.threadIds.includes(p.threadId)) agentTools.cancelThread(p.threadId);
         // A turn the core isn't running (a dropped turn/completed, a stale history turn) gets no turn/completed from the
@@ -4208,6 +4350,15 @@ app.whenReady().then(async () => {
         if (client.serverInfo?.capabilities?.toolSelection !== true) return { supported: false, tools: [], servers: [] };
         return { supported: true, ...await client.request("codeDesktop/tools/list", {}) };
       }
+      // Settings › Cores' Refresh models: the running core drops its catalog cache and reads the provider list again.
+      case "models-refresh": {
+        await client.start();
+        if (client.serverInfo?.capabilities?.modelRefresh !== true) throw new Error(i18n.t("{core} cannot refresh its model list. Reconnect to load it again.", { core: clientCoreName(client) }));
+        const result = await client.request("codeDesktop/models/refresh", {}, 60000);
+        // Every open window's menu follows without a reconnect (main.jsx's kind "models").
+        if (Array.isArray(result?.data)) emit({ kind: "models", models: result.data });
+        return result;
+      }
       case "thread-tools": {
         if (typeof p.threadId !== "string" || ![...config.threadIds, ...config.archivedThreadIds].includes(p.threadId)) throw new Error("Unknown session.");
         const tools = normalizeSelection(p.tools);
@@ -4497,7 +4648,9 @@ app.whenReady().then(async () => {
         // reported), never a renderer-supplied path: these origins become folders 'folder' accepts as a Recent pick.
         const sessions = (Array.isArray(p.sessions) ? p.sessions : []).filter((session) => known.has(session?.id)).slice(0, 2000).flatMap((session) => {
           const recorded = config.threadMetadata?.[session.id]?.cwd;
-          const cwd = typeof session.cwd === "string" && (session.cwd === recorded || observedThreadCwds.has(session.cwd)) ? session.cwd : recorded;
+          // Windows case variants name the same folder; answer with main's recorded spelling, never the renderer's.
+          const supplied = typeof session.cwd === "string" ? session.cwd : null;
+          const cwd = (supplied && samePath(supplied, recorded) ? recorded : null) || findKnownPath(observedThreadCwds, supplied) || recorded;
           return typeof cwd === "string" && cwd ? [{ id: session.id, cwd }] : [];
         });
         const result = await sessionFolders(sessions, { config, scratchRoot: path.join(app.getPath("userData"), "workspaces"), run });
@@ -4522,16 +4675,18 @@ app.whenReady().then(async () => {
         // A Recent folder pick (cc43287c9 FZ P → onSelectFolder, the same path as a browsed folder; shared-75
         // ccd-session-store persists selectedFolder): one of the listed folders becomes the remembered session folder.
         if(!p.additional && typeof p.path === "string") {
-          const known = recentFolderPaths.has(p.path) || [config.cwd, ...approvedWorkspaceRoots, ...observedThreadCwds, ...Object.values(config.threadMetadata || {}).map(meta => meta?.cwd)].includes(p.path);
-          if(!known || !path.isAbsolute(p.path)) throw new Error("Unknown workspace directory.");
-          const stat = await fs.promises.stat(p.path).catch(() => null);
+          // The stored spelling wins: a Windows case variant names the same folder and must not create a second root.
+          const known = findKnownPath([...recentFolderPaths, config.cwd, ...approvedWorkspaceRoots, ...observedThreadCwds,
+            ...Object.values(config.threadMetadata || {}).map(meta => meta?.cwd)], p.path);
+          if(!known) throw new Error("Unknown workspace directory.");
+          const stat = await fs.promises.stat(known).catch(() => null);
           if(!stat?.isDirectory()) throw new Error(i18n.t("That folder no longer exists."));
           await fileSearch.cancelAll();
-          if (p.surface === 'cowork' || p.surface === 'chat') config.surfaceFolders = { ...config.surfaceFolders, [p.surface]: p.path };
-          else config.cwd = p.path;
-          approvedWorkspaceRoots.add(p.path);
+          if (p.surface === 'cowork' || p.surface === 'chat') config.surfaceFolders = { ...config.surfaceFolders, [p.surface]: known };
+          else { config.cwd = known; workspaceError = null; }
+          approvedWorkspaceRoots.add(known);
           save();
-          return p.path;
+          return known;
         }
         if(p.additional && typeof p.path === "string") {
           const expanded=(p.path.startsWith("~/")||(process.platform==="win32"&&p.path.startsWith("~\\")))?path.join(os.homedir(),p.path.slice(2)):p.path;
@@ -4555,7 +4710,7 @@ app.whenReady().then(async () => {
         await fileSearch.cancelAll();
         const dir = r.filePaths[0];
         if (p.surface === 'cowork' || p.surface === 'chat') config.surfaceFolders = { ...config.surfaceFolders, [p.surface]: dir };
-        else config.cwd = dir;
+        else { config.cwd = dir; workspaceError = null; }
         approvedWorkspaceRoots.add(dir);
         save();
         return dir;
@@ -4565,16 +4720,11 @@ app.whenReady().then(async () => {
       case "open-file-dialog": {
         const r = await dialog.showOpenDialog(win, { title: i18n.t("Open File"), properties: ["openFile"], defaultPath: typeof p.inside === "string" && path.isAbsolute(p.inside) ? p.inside : config.cwd });
         if (r.canceled || !r.filePaths?.[0]) return null;
-        const file = await fs.promises.realpath(r.filePaths[0]);
-        const inside = typeof p.inside === "string" && path.isAbsolute(p.inside) ? await fs.promises.realpath(p.inside).catch(() => p.inside) : null;
-        if (inside && file.startsWith(inside.endsWith(path.sep) ? inside : inside + path.sep)) return { path: file, folder: inside, inside: true };
-        const folder = path.dirname(file);
-        await fileSearch.cancelAll();
-        config.cwd = folder;
-        approvedWorkspaceRoots.add(folder);
-        save();
-        return { path: file, folder, inside: false };
+        return resolveOpenedFile(r.filePaths[0], p.inside);
       }
+      // A path the OS handed the app (open-file, "Open with"): the same check
+      // and result as the dialog, without a second picker.
+      case "open-file-path": return resolveOpenedFile(p.path, p.inside);
       case "dismiss-recent-folder": {
         // lH 'Remove from recent' (cc43287c9 :21652, :21921-21928 → c749529a1 dismiss): one dismissedAt (ms) per
         // path; the Recent list hides the folder until a session is created there afterwards.
@@ -4588,10 +4738,16 @@ app.whenReady().then(async () => {
         const r = await dialog.showOpenDialog(win, {
           properties: ["openFile", "multiSelections"],
         });
+        if (!r.canceled) userStagedDocuments.grant(r.filePaths);
         return r.canceled ? [] : inspectAttachments(r.filePaths);
       }
       case "attachments:inspect": return inspectAttachments(p.paths);
       case "attachments:stage": return stageAttachment(p);
+      // w13-chatfn-attachments: a Chat document staged by the user, read as text with macOS PDFKit / textutil (C5
+      // convert_document), only a path the user chose this session (userStagedDocuments), never from the app's own data
+      // folder; Add › Take a screenshot (C2 Fs) into the attachments folder.
+      case "convert-document": return require("./document-convert.cjs").convertDocument(p.path, { internalRoots: [app.getPath("userData")], staged: userStagedDocuments });
+      case "capture-screenshot": return require("./document-convert.cjs").captureScreenshot({ directory: stagingDirectory(), desktopCapturer: require("electron").desktopCapturer, screen });
       case "files":
         return listFiles(p.cwd || config.cwd, p.relative || "", {
           includeChild: p.includeChild,
@@ -4688,6 +4844,7 @@ app.whenReady().then(async () => {
   const [firstWindow, ...otherWindows] = windowRegistry.mainWindows();
   for (const window of otherWindows) loadMainWindow(window).catch(() => {});
   await loadMainWindow(firstWindow);
+  flushDeepLinks();
   // The window focused at the last quit comes back in front.
   const lastFocusedWindow = windowRegistry.byKey(restoredWindows.focused);
   if (otherWindows.length && lastFocusedWindow && lastFocusedWindow.isVisible()) lastFocusedWindow.focus();
@@ -4747,6 +4904,7 @@ installShutdownHandler(app, {
     await pauseActiveGoals().catch(() => {});
     await Promise.all([stopAllCodexClients(), coworkSessions?.stop(), fileSearch.dispose(), workflowService?.dispose()]);
     agentTools.stop();
+    devtoolsMcp?.stop();
     await Promise.all([terminalsStopped, previewsStopped]);
     // What the cores reported while they stopped.
     try { flushSave(); } catch (error) { console.warn("[preferences] save failed:", error?.message ?? error); }
@@ -4762,7 +4920,10 @@ app.on("window-all-closed", () => {});
 // Windows / Linux: with no window left and no tray icon to bring one back, the app quits (nothing could reach it).
 if (process.platform !== "darwin") app.on("window-all-closed", () => { if (!quitting && !menuBar?.active()) app.quit(); });
 // A second launch (Windows / Linux, requestSingleInstanceLock above): the running app comes to the front instead.
-app.on("second-instance", () => { if (!quitting && desktopReady) showMainWindow(); });
+app.on("second-instance", (_event, argv) => {
+  for (const argument of argv ?? []) if (isDeepLink(argument)) acceptDeepLink(argument);
+  if (!quitting && desktopReady) showMainWindow();
+});
 app.on("activate", (_event, hasVisibleWindows) => {
   if (quitting || !desktopReady) return;
   const exists = liveContents(win);

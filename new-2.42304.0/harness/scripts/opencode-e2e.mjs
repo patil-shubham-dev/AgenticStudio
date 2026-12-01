@@ -118,8 +118,11 @@ try {
     XDG_DATA_HOME: path.join(home, 'xdg', 'data'),
     XDG_CONFIG_HOME: path.join(home, 'xdg', 'config'),
     XDG_STATE_HOME: path.join(home, 'xdg', 'state'),
+    // Match the desktop app's default OpenCode path: raw model input/output with no app-tools harness.
+    CODE_DESKTOP_CHAT_MODE: 'plain',
   }
   bridge = new Bridge({ flavor: FLAVORS.opencode, binary: '', stateDir: path.join(home, 'bridge'), env, input: new PassThrough(), output: new PassThrough() })
+  if (!bridge.plainChat || bridge.appTools !== null) throw new Error('live E2E did not start OpenCode in plain-chat mode')
   bridge.notify = (method, params) => { if (notes.length < 20000) notes.push({ method, params }) }
   bridge.log = (line) => { if (logs.length < 500) logs.push(String(line)) }
 

@@ -2,7 +2,7 @@
 // when the user sends a message; the next message names those widgets in a <widget_context_hint> (B5tintml Wx, the
 // host's hintWidgetContext), and the model reads what a widget shared with this tool.
 //
-// Officially the tool lives in the ccd_session server (mcp__ccd_session__read_widget_context). OpenClaude Desktop
+// Officially the tool lives in the ccd_session server (mcp__ccd_session__read_widget_context). Agentic Studio
 // serves its own tools through the one code_desktop server, so the model calls mcp__code_desktop__read_widget_context
 // — the name the hint names too.
 //

@@ -1,4 +1,4 @@
-// OpenClaude Desktop's own computer-use tools (electron/agent-tools/computer-use.mjs) in the real app against the fixture
+// Agentic Studio's own computer-use tools (electron/agent-tools/computer-use.mjs) in the real app against the fixture
 // core, without taking the screen: the window is transparent and click-through while it runs.
 //   1. fixture:computer-use-app — a code_desktop app_screenshot row expands to its element summary and the picture
 //   2. fixture:app-tool request_access — the access card names Finder by bundle id with its icon; after "Allow for this

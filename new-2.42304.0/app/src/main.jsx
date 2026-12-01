@@ -45,6 +45,7 @@ import { agentView, subAgentMessageError } from "./agent-model.mjs";
 import { ADD_TO_PROMPT_EVENT, promptAdditions, serializeLineComment } from "./inline-comments.mjs";
 import { paneComposers, relayPanePrompt } from "./popout-r4f-relay.mjs";
 import { groupFileTools, pathChoices } from "./file-tool-model.mjs";
+import { deepLinkIntent, needsInputSession } from "./deep-link-model.mjs";
 import { folderName, isInsidePath, pathBasename } from "./host-path-model.mjs";
 // R4g-mcp MA-7: MCP App rows (KBe "mcp_app") stand alone in the tool grouping; widgets fill the composer (onPrefillComposer).
 import { useMcpAppTranscript, noteMcpAppSendContext } from "./source-mcp-app.jsx";
@@ -133,6 +134,10 @@ import { draftKey as sessionDraftKey, saveDraft, takeDraft, clearDraft, mapDraft
 import { makeSelectedElementAttachment, addSelectedElementAttachment, selectedElementInputs } from './preview-element-attachments.mjs';
 import { IMAGE_FALLBACK_NOTE, imageRefusedNotice } from './composer-attachments-model.mjs';
 import { planFolderIntake, planFolderPaste, folderGrantError } from "./composer-attachments-model.mjs";
+// w13-chatfn-attachments: a Chat document reads as text (convert-document), the Chat image budget notice, and the Add
+// menu's screenshot; the pure rules live in chat-attachment-model.mjs.
+import { pendingConversions, conversionPatch, conversationImageCount, imageLimitNotice, SCREENSHOT_ICON, SCREENSHOT_TESTID } from "./chat-attachment-model.mjs";
+import { ChatImageLimitNotice } from "./source-chat-composer.jsx";
 import { createCustomizeStore } from "./customize-store.mjs";
 import { skillInvocable, skillMenuItems, pluginMenuGroups } from "./customize-model.mjs";
 import { agentMentionText, mentionInputs, sessionMentionMatches, agentMentionMatches, sessionMentionsBlock } from "./mention-model.mjs";
@@ -404,7 +409,7 @@ const MENU_COMMANDS = new Set(["new-session", "new-session-current", "open-folde
 const call = (action, p) =>
   api
     ? api.call(action, p)
-    : Promise.reject(new Error(t("Open OpenClaude Desktop to connect to DeepSeek.")));
+    : Promise.reject(new Error(t("Open Agentic Studio to connect to DeepSeek.")));
 const rpc = (method, params = {}) => call("rpc", { method, params }).then(rpcResult);
 // Skills / Connectors / Plugins catalog shared by the settings pages and the
 // composer Add menu (loaded on demand, refreshed by skills/changed and the
@@ -505,7 +510,7 @@ function App({ side = 0, initialSession = null }) {
   const draftKey = (sessionId, surface = modeRef.current, projectId = projectDraftRef.current) => (typeof sessionId === "string" && sessionId ? sessionDraftKey(sessionId) : homeKey(surface, projectId));
   // This side's workspace <main>: window-level key handlers find this side's composer chrome inside it, and
   // navigateRef / windowKeyRef reach this App's latest navigate and window keys from the split store.
-  const mainRef = useRef(null), navigateRef = useRef(null), windowKeyRef = useRef(null);
+  const mainRef = useRef(null), navigateRef = useRef(null), windowKeyRef = useRef(null), openPathFromShellRef = useRef(null);
   const scope = () => mainRef.current ?? document;
   const [, refreshStopRequests] = useReducer(value => value + 1, 0);
   const stopRequests = useRef(null), stopLive = useRef(null);
@@ -673,6 +678,10 @@ function App({ side = 0, initialSession = null }) {
     // "Refresh" in the Changes settings menu (fh diff-refresh, panes-tile-current.js
     // :3715-3730 -> sl re-fetch) re-reads the diff even when the change key is unchanged.
     [diffRefresh, setDiffRefresh] = useState(0);
+  // Deep-link routing reads the latest session metadata from an event listener
+  // installed once, so the ref follows every render.
+  const sessionMetadataRef = useRef(sessionMetadata);
+  sessionMetadataRef.current = sessionMetadata;
   // Every banner reason loses Electron's "Error invoking remote method 'desktop:call': Error:" transport wrapper
   // (cleanErrorReason) here, once, so no caught desktop:call rejection shows it.
   const setError = useCallback((value) => setErrorText(typeof value === "string" ? cleanErrorReason(value) : value), []);
@@ -967,7 +976,7 @@ function App({ side = 0, initialSession = null }) {
   useEffect(() => { splitStore.reportSide(side, { current, title: session ? session.name || session.preview || "" : "" }); }, [current, session?.name, session?.preview]);
   // Multi-window: the window title names its primary session, so the Window menu and Mission Control tell windows apart.
   // A new-session popout (B27, cd377abb5 bi) is titled "Code" until its session starts.
-  useEffect(() => { if (side === 0) document.title = session ? `${session.name || session.preview || t("Untitled session")} — OpenClaude Desktop` : SESSION_POPOUT ? t("Code") : "OpenClaude Desktop"; }, [current, session?.name, session?.preview]);
+  useEffect(() => { if (side === 0) document.title = session ? `${session.name || session.preview || t("Untitled session")} — Agentic Studio` : SESSION_POPOUT ? t("Code") : "Agentic Studio"; }, [current, session?.name, session?.preview]);
   // A core whose sessions can run as one of its own primary agents (capabilities.primaryAgents: OpenCode/MiMo's
   // default_agent and custom primary agents): the folder's list, and the agent chosen per session ('' = the draft).
   const [primaryAgents, setPrimaryAgents] = useState(null);
@@ -1007,7 +1016,7 @@ function App({ side = 0, initialSession = null }) {
     const agent = primaryAgents ? agentChoices[key] : null;
     return agent ? { ...params, codeDesktop: { ...(params.codeDesktop ?? {}), agent } } : params;
   };
-  // Pins and groups Codex keeps on its own threads (Thread.section), where OpenClaude Desktop recorded none (sidebar-model).
+  // Pins and groups Codex keeps on its own threads (Thread.section), where Agentic Studio recorded none (sidebar-model).
   const shownSessionMetadata = useMemo(() => withCoreSections(sessionMetadata, sessions, { customGroups, pinnedSectionId: codexPinnedSection }), [sessionMetadata, sessions, customGroups, codexPinnedSection]);
   // A committed feature branch of a GitHub repository: the band offers Create PR (a fixed turn) or GitHub's compare page.
   // B08 (cd5a31703 :37062-37470): the branch's existing PR (gh lookup, else the core's codeDesktop.pr binding) puts the
@@ -1526,17 +1535,28 @@ function App({ side = 0, initialSession = null }) {
   // File › Open File… (⌘O): a file in the open session's folder opens in its Files pane; any other starts a session draft
   // in the file's folder and opens it once that session starts (pendingFileOpen).
   const pendingFileOpen = useRef(null);
+  function openPickedFile(picked) {
+    if (!picked?.path) return;
+    const root = workdirRef.current;
+    if (picked.inside && currentRef.current) { openFileRef({ path: pathChoices(picked.path, root)?.relative || picked.path }); return; }
+    pendingFileOpen.current = picked;
+    navigate(null);
+    setCwd(picked.folder);
+    toasts?.add(t("Send a message to start a session in {folder}. {file} opens in Files when it starts.", { folder: folderName(picked.folder), file: pathBasename(picked.path) }));
+  }
   async function openFileFromMenu() {
     try {
-      const picked = await call("open-file-dialog", { inside: session && workdir ? workdir : undefined });
-      if (!picked?.path) return;
-      if (picked.inside && session) { openFileRef({ path: pathChoices(picked.path, workdir)?.relative || picked.path }); return; }
-      pendingFileOpen.current = picked;
-      navigate(null);
-      setCwd(picked.folder);
-      toasts?.add(t("Send a message to start a session in {folder}. {file} opens in Files when it starts.", { folder: folderName(picked.folder), file: pathBasename(picked.path) }));
+      openPickedFile(await call("open-file-dialog", { inside: currentRef.current && workdirRef.current ? workdirRef.current : undefined }));
     } catch (error) { setError(error.message); }
   }
+  // A file another program opened in this app (main.cjs "open-file"): main
+  // applies the same folder containment as the dialog, then this opens it.
+  async function openPathFromShell(filePath) {
+    try {
+      openPickedFile(await call("open-file-path", { path: filePath, inside: currentRef.current && workdirRef.current ? workdirRef.current : undefined }));
+    } catch (error) { setError(error.message); }
+  }
+  openPathFromShellRef.current = openPathFromShell;
   useEffect(() => {
     const pending = pendingFileOpen.current;
     if (!pending || !current || !workdir || !session) return;
@@ -1745,7 +1765,7 @@ function App({ side = 0, initialSession = null }) {
   const workflowState = useMemo(() => resolveWorkflowSettings({ config: boot?.config || {}, env: boot?.workflowEnv || {}, managed: boot?.workflowManaged || {}, parallelism: boot?.workflowParallelism ?? 4 }),
     [boot?.config, boot?.workflowEnv, boot?.workflowManaged, boot?.workflowParallelism]);
   // A row that runs the core's own workflow tool (requiresWorkflowTool: MiMo's /deep-research) is left out while the
-  // session withholds that tool: Dynamic workflows off, or OpenClaude Desktop's engine chosen for this core.
+  // session withholds that tool: Dynamic workflows off, or Agentic Studio's engine chosen for this core.
   const coreWorkflowToolOn = workflowState.enabled && workflowEngine(boot?.core, boot?.config?.workflowEngines) === "agent";
   const offeredSkills = useMemo(() => customizeSnapshot.skills.skills.filter((row) => row.requiresWorkflowTool !== true || coreWorkflowToolOn), [customizeSnapshot.skills.skills, coreWorkflowToolOn]);
   const commandSkills = useMemo(() => offeredSkills.filter(skillInvocable)
@@ -1758,7 +1778,7 @@ function App({ side = 0, initialSession = null }) {
   const customCommandsEntry = customCommandsSnapshot.entries[workdir || cwd || ""];
   const customCommands = useMemo(() => customCommandsEntry ? mergeCommands({ global: customCommandsEntry.global, project: customCommandsEntry.project,
     builtinIds: sessionCommands.flatMap((entry) => [entry.id, ...(entry.aliases || [])]), skillNames: commandSkills.map((skill) => skill.name) }) : [], [customCommandsEntry, commandSkills]);
-  // Saved workflows as /<name> while OpenClaude Desktop's engine runs this core's workflows (loaded below workflowState).
+  // Saved workflows as /<name> while Agentic Studio's engine runs this core's workflows (loaded below workflowState).
   const [savedWorkflowRows, setSavedWorkflowRows] = useState([]);
   const commandContext = { current, archived:session?.archived, connected:!!boot?.connected && !state.approvalClosed,
     loading, running, sending, pending:actionPending, hasHistory:items.length > 0, unsupportedMethods, skills: commandSkills, customCommands: savedWorkflowRows.length ? [...customCommands, ...savedWorkflowRows] : customCommands,
@@ -1794,7 +1814,7 @@ function App({ side = 0, initialSession = null }) {
     setEffort((value) => fallback.supportedReasoningEfforts?.some((e) => e.reasoningEffort === value) ? value : fallback.defaultReasoningEffort || "medium");
   }, [models, model]);
   // Settings › Code › Dynamic workflows in effect (the environment and managed settings main reported win).
-  // Saved workflows as /<name> (Claude Code getWorkflowCommands) while OpenClaude Desktop's engine runs this core's workflows:
+  // Saved workflows as /<name> (Claude Code getWorkflowCommands) while Agentic Studio's engine runs this core's workflows:
   // its Workflow tool runs them by name.
   // A core with its own saved-workflow library (capabilities.savedWorkflows: ZCode's .zcode/workflows) offers that one
   // while its own engine runs its workflows (main.cjs 'saved-workflows' picks the list).
@@ -1853,6 +1873,22 @@ function App({ side = 0, initialSession = null }) {
   const imageNotice = imageRefusedNotice(chosen);
   // A core that reads images for a model without vision (capabilities.imageFallback 'path': MiMo) takes them as files.
   const imageFallback = !imagesAllowed && chosen?.imagesOff !== true && boot?.core?.capabilities?.imageFallback === "path";
+  // w13-chatfn-attachments (C5): in a Chat session a staged PDF / Word / RTF / HTML / ODT file is converted to text by the
+  // main process (convert-document) and sent as that text (attachmentInputs); a refusal leaves it a file reference. Until
+  // the answer the send is held (source-composer.jsx attachmentsReady, w13-close-chat-composer). C6: from 80 of the 100
+  // images the chat says so once per conversation and state (shared-7 Cv; the composer band below, ChatImageLimitNotice).
+  const conversionsInFlight = useRef(new Set());
+  useEffect(() => {
+    for (const entry of pendingConversions(attachments, { surface: mode, inFlight: conversionsInFlight.current })) {
+      conversionsInFlight.current.add(entry.id);
+      call("convert-document", { path: entry.path }).catch(() => ({ ok: false, reason: "unreadable" }))
+        .then((result) => setAttachments((entries) => entries.map((item) => (item.id === entry.id ? { ...item, ...conversionPatch(result) } : item))))
+        .finally(() => conversionsInFlight.current.delete(entry.id));
+    }
+  }, [attachments, mode]);
+  // w13-close-chat-composer (chatfn-attachments-03): Cv's warning is the composer band (ChatImageLimitNotice in the
+  // composer's beforeComposer slot below), dismissed per conversation in localStorage, not a toast.
+  const chatImageNotice = mode === "chat" ? imageLimitNotice(conversationImageCount({ items, entries: attachments })) : null;
   commandContext.dynamicWorkflows = workflowState.enabled;
   // What the running core serves (boot.core; before the first connect, the chosen core): /btw, /workflow, its own
   // commands, and its name for "Not available with {core} yet".
@@ -2603,7 +2639,7 @@ function App({ side = 0, initialSession = null }) {
           ? b.config.effort
           : selected?.defaultReasoningEffort || "medium",
       );
-      setError(b.error || b.warnings?.join("\n") || "");
+      setError(b.error || b.workspaceError || b.warnings?.join("\n") || "");
       if (b.approvalSnapshot)
         dispatch({ event: { ...b.approvalSnapshot, kind: "approval-snapshot" } });
       for (const notice of Array.isArray(b.connectionNotices) ? b.connectionNotices : []) dispatch({ event: notice });
@@ -2620,6 +2656,9 @@ function App({ side = 0, initialSession = null }) {
     } finally {
       setLoading(false);
       setInitSettled(true);
+      // This renderer's desktop:event listener is live and the session list has
+      // loaded (or the core is offline): release the links main held for it.
+      if (side === 0 && !PANE_WINDOW) call("deep-links-ready").catch(() => {});
     }
   }
   // Session list (thread/read per owned id + archived metadata). Marks the list
@@ -2651,6 +2690,9 @@ function App({ side = 0, initialSession = null }) {
       keptAwakeStore.observe(e);
       if (side === 0) customizeStore.observe(e);
       if(e.kind === "desktop-navigate" && side === 0) openInFocusedSide(e.threadId);
+      // A claude:// link or a file opened from the OS (main.cjs deep-links.cjs): the primary window routes it.
+      if (e.kind === "deep-link" && side === 0 && !PANE_WINDOW && e.link && typeof e.link === "object") handleDeepLink(e.link);
+      if (e.kind === "open-file" && side === 0 && !PANE_WINDOW && typeof e.path === "string") openPathFromShellRef.current?.(e.path);
       // A pane window's 'Add to prompt' (popout-add-to-prompt): queued for its session; a window not showing that
       // session opens it in the focused side, whose composer then takes the text.
       // R4f-popout F3 (layout-04, popout-r4f-relay.mjs, 2.42304.0 c03935b01 zo relay r): a comment over a draft asks
@@ -2703,6 +2745,8 @@ function App({ side = 0, initialSession = null }) {
       if (e.kind === "stats" && e.stats && Array.isArray(e.stats.dailyActivity)) setStatsSnapshot(e.stats);
       // An Extension Pack was imported or removed: register its cores and re-render what keys on them.
       if (e.kind === "extensions" && Array.isArray(e.cores)) { registerCores(e.cores); setBoot(value => value ? { ...value, extensionCores: e.cores } : value); }
+      // Settings › Cores' Refresh models: the running core's fresh catalog, without reconnecting or reloading the window.
+      if (e.kind === "models" && Array.isArray(e.models)) setBoot(value => value ? { ...value, models: e.models } : value);
       if (e.kind === "connection") {
         if (!e.connected) { resumed.current.clear(); childThreads.current.clear(); }
         // boot.core survives a disconnect; a (re)connect refreshes it (main.cjs connectionEvent).
@@ -3333,6 +3377,38 @@ function App({ side = 0, initialSession = null }) {
     openSession(id, options);
     noteSessionSwitch(id);
   }
+  // A claude:// link the OS delivered (main.cjs deep-link event): route the
+  // supported shapes into this window, and say plainly which shapes this build
+  // does not implement instead of opening an approximation.
+  function handleDeepLink(link) {
+    const sessions = sessionsRef.current;
+    const intent = deepLinkIntent(link, {
+      sessions, metadata: sessionMetadataRef.current,
+      needsInputSessionId: needsInputSession(latestState.current?.approvals, (id) => ownerThreadId(latestState.current, id), sessions),
+    });
+    if (intent.type === "navigate") {
+      if (intent.notice === "unknown-session") {
+        const message = t("That session isn’t available in this app. Showing Code instead.");
+        if (toasts) toasts.add(message, { variant: "neutral" }); else setError(message);
+      }
+      // A session link lands in the focused split side (openInFocusedSide). A
+      // new-session link carries a surface the split store's id-only channel
+      // cannot express, so it opens on this side instead of silently becoming Code.
+      if (intent.sessionId) openInFocusedSide(intent.sessionId);
+      else (navigateRef.current ?? navigate)(null, { surface: intent.surface });
+      return;
+    }
+    if (intent.type === "unsupported") {
+      const message = intent.reason === "cowork"
+        ? t("This link opens a Cowork task. Cowork links aren’t supported in this build.")
+        : intent.reason === "login"
+          ? t("This sign-in link isn’t supported in this build.")
+          : intent.reason === "web"
+            ? t("This link opens a Claude web page, which this build doesn’t open.")
+            : t("This link isn’t supported in this build.");
+      if (toasts) toasts.add(message, { variant: "neutral" }); else setError(message);
+    }
+  }
   // Split-view tip (c11959232 yd/wd/bd/Td): switching back and forth between two sessions (A, B, A, B within 30 s)
   // offers to show them side by side (split-view-model.mjs splitSuggestionNavigate: at most 3 shows, once per run,
   // dismissal backoff, retracted on leaving the pair). Tracked only while the card could show (Ed gate: the primary
@@ -3582,6 +3658,7 @@ function App({ side = 0, initialSession = null }) {
         surfaceFolders.current[surface] = dir;
         if (surface !== "code") setBoot(previous => ({ ...previous, config: { ...previous.config, surfaceFolders: { ...previous.config.surfaceFolders, [surface]: dir } } }));
         setCwd(dir);
+        setError("");
         navigate(null);
       }
     } catch (e) {
@@ -4126,7 +4203,7 @@ function App({ side = 0, initialSession = null }) {
           // persona and custom instructions come from the profile and codeDesktop.customization instead.
           codeDesktop: { surface: mode, ...(projectDraftId ? { projectId: projectDraftId } : {}), ...(selectedEnvironment ? { environmentId: selectedEnvironment.id } : {}) },
           ...(mode !== 'code' ? { developerInstructions: surfaceInstructions(mode) } : coreSupports(boot?.core, "customization") ? {} : { developerInstructions:
-            "You are the assistant in OpenClaude Desktop, a local desktop client. Follow the user language. When asked for a plan, use the plan tool. Do not claim to be Claude." }),
+            "You are the assistant in Agentic Studio, a local desktop client. Follow the user language. When asked for a plan, use the plan tool. Do not claim to be Claude." }),
         };
         // The draft's turned-off tools (Add › Tools); main saves them as the new session's.
         if (toolSelection) startParams.codeDesktop = { ...startParams.codeDesktop, tools: sessionTools };
@@ -4350,7 +4427,7 @@ function App({ side = 0, initialSession = null }) {
         serviceTier,
         ...threadPermissionParams({ permission: effectivePermission, mode, ...permissionHints() }),
         ...(coreSupports(boot?.core, "customization") ? {} : { developerInstructions:
-          "You are the assistant in OpenClaude Desktop, a local desktop client. Follow the user language. When asked for a plan, use the plan tool. Do not claim to be Claude." }),
+          "You are the assistant in Agentic Studio, a local desktop client. Follow the user language. When asked for a plan, use the plan tool. Do not claim to be Claude." }),
       };
       const tools = toolSelection ? normalizeSelection(boot?.config?.threadTools?.[origin]) : null;
       if (tools) startParams.codeDesktop = { ...startParams.codeDesktop, tools };
@@ -4688,7 +4765,7 @@ function App({ side = 0, initialSession = null }) {
     try { data.tokenUsage = await rpc("account/usage/read", {}); }
     catch (error) { data.tokenUsageError = error.message; }
     // A core with no daily buckets or breakdown (Codex on an API key or custom endpoint): the page shows the tokens
-    // OpenClaude Desktop counted on this Mac instead, the same numbers as Home's stats card (main.cjs 'stats').
+    // Agentic Studio counted on this Mac instead, the same numbers as Home's stats card (main.cjs 'stats').
     const usage = data.tokenUsage;
     if (!(Array.isArray(usage?.dailyUsageBuckets) && usage.dailyUsageBuckets.length) && !usage?.deepseek && !usage?.breakdown) {
       try { data.localStats = await call("stats"); } catch {}
@@ -5509,6 +5586,7 @@ function App({ side = 0, initialSession = null }) {
       surfaceFolders.current[surface] = saved;
       if (surface !== "code") setBoot(previous => ({ ...previous, config: { ...previous.config, surfaceFolders: { ...previous.config.surfaceFolders, [surface]: saved } } }));
       setCwd(saved);
+      setError("");
     }).catch((e) => setError(e.message));
   };
   const selectSavedEnvironment = async id => {
@@ -5548,6 +5626,22 @@ function App({ side = 0, initialSession = null }) {
         });
       })
       .catch((e) => setError(e.message));
+  // Add › Take a screenshot (C2 Fs; shared-7 GetDisplayMedia with no focus change): the main process captures the main
+  // display into the attachments folder and the frame is staged like a pasted image.
+  const captureScreenshot = () =>
+    call("capture-screenshot")
+      .then((file) => {
+        if (!file?.path) return;
+        setAttachments((entries) => {
+          const staged = stageFiles(entries, [file], { imagesAllowed, imageNotice });
+          if (staged.notices.length) setError(staged.notices.join("\n"));
+          let next = staged.entries;
+          for (const entry of staged.added) if (entry.kind === "image") next = markReady(next, entry.id, { previewUrl: filePreviewUrl(entry.path) });
+          return next;
+        });
+      })
+      // r4-composer-07: c752b32f8 `n(formatMessage("Could not capture screen.", uGOETn5bfV), {error, messageForLogging})`.
+      .catch((error) => { console.warn("Could not capture screen", error); setError(t("Could not capture screen.")); });
   // Skill chips: selecting a skill (Add menu, a plugin's skill row or Settings › Skills "Use in message") replaces
   // any skill chip in the draft and puts the picked one plus a space at its start (c099c328d-CbkcmYSW.js:7926-7940
   // B → wv), not an attachment pill; that leading chip becomes the {type:"skill"} input on submit (composerInput).
@@ -5853,6 +5947,11 @@ function App({ side = 0, initialSession = null }) {
                 is in flight; the recording goes to this session, or to a new one from Home (source-watch-record.jsx). */}
             {watchRecord.available && <SourceMenu.Item icon="Recording" data-testid="add-record-skill" disabled={watchRecord.isStarting}
               onClick={() => watchRecord.tryStart("plus_menu")}>{t(WATCH_RECORD_COPY.menuLabel)}</SourceMenu.Item>}
+            {/* w13-chatfn-attachments (C2 Fs): "Take a screenshot" (icon Camera) in the Chat and Cowork composer's Add menu;
+                upstream's Chat + menu is c752b32f8 Js, whose order is addFile → addFolder → teach → screenshot. The local
+                Add menu is shared by every mode, so Code keeps its own lanes and only Chat / Cowork offer the capture. */}
+            {(mode === "chat" || mode === "cowork") && <SourceMenu.Item icon={SCREENSHOT_ICON} data-testid={SCREENSHOT_TESTID}
+              onClick={captureScreenshot}>{t("Take a screenshot")}</SourceMenu.Item>}
             {/* zN :12540-12590: in the draft, 'Import GitHub issue' (GitHub glyph) opens the picker, or sits disabled with
                 gH's reason; the user's gh answers (github-issues.cjs). Linear needs a connector the cores don't have. */}
             {!current && issueStatus?.folder === issueFolder && (issueStatus.available || issueStatus.unavailableReason) && (
@@ -6460,7 +6559,7 @@ function App({ side = 0, initialSession = null }) {
       // B08: an existing PR (bandPrView) sets view/merged/queued mode; with it a clean tree offers no primary action
       // (cd5a31703 Te null), a dirty one keeps Commit changes. The chips' menus add Open branch on GitHub and Open in
       // terminal (c0a531389 T, cd5a31703 Hle/bt).
-      beforeComposer={mode === 'code' && current && !railHidesBand && (bandStatus ? <SourceGitStatus status={bandStatus}
+      beforeComposer={mode === 'chat' ? <ChatImageLimitNotice notice={chatImageNotice} conversationId={current || null} /> /* w13-close-chat-composer: shared-7 Cv band */ : mode === 'code' && current && !railHidesBand && (bandStatus ? <SourceGitStatus status={bandStatus}
         prMode={bandPrView ? bandPrMode(bandPrView) : bandPr ? bandPr.mode : "commit"} pr={bandPr} prView={bandPrView}
         prHint={bandPr?.hint ? { cause: bandPr.hint, onInstall: (url) => call("external", { url }).catch(actionFailed("open-link")),
           onRunInTerminal: terminalAvailable ? (command) => { runInTerminal(command, "sh").catch((e) => setError(e.message)); } : null } : null}
@@ -7446,6 +7545,7 @@ function App({ side = 0, initialSession = null }) {
       {workflowLaunch&&<WorkflowLaunch initial={workflowLaunch} onClose={()=>setWorkflowLaunch(null)} onPick={()=>call('workflow-pick')} onStart={async options=>{const run=await call('workflow-start',{...options,threadId:workflowLaunch.threadId,model:workflowLaunch.model,effort:workflowLaunch.effort,cwd:workflowLaunch.cwd,permission:workflowLaunch.permission,mode:workflowLaunch.mode,after:workflowLaunch.after});setWorkflowRuns(old=>mergeWorkflow(old,run));if(currentRef.current===run.threadId)openWorkflow(run.id);}}/>}
       {onboarding && <SourceOnboarding key={onboarding} startAt={onboarding} desktopCall={call} onDone={finishOnboarding} onSkip={skipOnboarding} onCoreChosen={chooseOnboardingCore} onRequirementsMet={onboardingRequirementsMet}
         signIn={signInCore?.login ? { core: signInCore, auth: boot?.auth, account: boot?.account?.account ?? null, connected: !!boot?.connected,
+          models: boot?.models ?? [], error: boot?.error ?? "", onTestConnection: reconnect,
           onLogin: (type, extra) => call("login", { type, ...extra }), onAccountAction: p => call("account-auth", p), onOpenExternal: url => call("external", { url }).catch(() => {}),
           // Codex through a relay: setup ends and Settings › Models opens at the Codex endpoint (codexProvider), with
           // Custom endpoint chosen and the Base URL field focused (requestCodexCustomEndpoint).
@@ -7459,7 +7559,7 @@ function App({ side = 0, initialSession = null }) {
         initialSection={typeof settings === "string" ? settings : undefined} readUsage={readAccountUsageDetails} usageActions={usageActions} desktopCall={call}
         onQuickSetup={() => { setSettings(false); setOnboarding("connect"); }}
         customize={customize}
-        onFolder={async()=>{const dir=await call("folder");if(dir){setBoot(b=>({...b,config:{...b.config,cwd:dir}}));setCwd(dir);navigate(null);}}}
+        onFolder={async()=>{const dir=await call("folder");if(dir){setBoot(b=>({...b,config:{...b.config,cwd:dir}}));setCwd(dir);setError("");navigate(null);}}}
         onReconnect={reconnect} onSwitchCore={switchCore} onLogin={(type, extra) => call("login", { type, ...extra })} onAccountAction={p=>call("account-auth",p)} onRefreshAccount={()=>call("account-auth",{operation:"refresh"})}
         onReveal={target=>call("reveal-settings",{target})} />}
       {/* B29 nY: a worktree start without a working git (send() catch) says why and offers the download. */}
@@ -7612,7 +7712,7 @@ function PopoutApp({ sessionId, pane, cwd }) {
   const dock = () => { if (guardFileEdits(dock, { sessionId })) return; return call("popout-dock", { sessionId, pane }).catch((reason) => setError(reason.message)); };
   const toggleAlwaysOnTop = () => call("popout-always-on-top", { value: !alwaysOnTop })
     .then((value) => setAlwaysOnTop(value === true)).catch((reason) => setError(reason.message));
-  useEffect(() => { document.title = `${PANE_NAMES[pane] ?? t("Pane")} — OpenClaude Desktop`; }, [pane]);
+  useEffect(() => { document.title = `${PANE_NAMES[pane] ?? t("Pane")} — Agentic Studio`; }, [pane]);
   return (
     <div className="popout-root" data-popout-pane={pane} data-popout-session={sessionId} data-connected={connected}>
       <main className="workspace epitaxy-root cds-root popout-workspace" data-density={appearanceConfig ? themeDensity(appearanceConfig) : "compact"} data-font={cdsFontFor(appearance)} data-platform="desktop">

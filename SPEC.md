@@ -1,8 +1,8 @@
 # SPEC.md — the Claude app surface, specified feature-by-feature
 
 Target of this spec: **one app, our own engine and our own window, universal to any
-model available, running on free keys** — built by modifying OpenClaude Desktop
-(`new-2.42304.0/`), not from scratch.
+model available, running on free keys** — built by modifying Agentic Studio
+(formerly OpenClaude Desktop, `new-2.42304.0/`), not from scratch.
 
 Every feature below has exactly **one test** that proves it. Existing tests are in
 `app/tests/` or `harness/tests/` (relative to `new-2.42304.0/`). A test that does not

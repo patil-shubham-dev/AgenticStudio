@@ -1,4 +1,4 @@
-// Windows installer for OpenClaude Desktop, built with NSIS 3.
+// Windows installer for Agentic Studio, built with NSIS 3.
 //
 // Why NSIS: it needs no extra npm package, runs on a stock Windows machine, and writes the
 // per-user install, Start Menu/desktop shortcuts, Add/Remove Programs entry, and branded
@@ -14,7 +14,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import identity from '../electron/app-identity.cjs';
 
-export const { PRODUCT_NAME, PUBLISHER, APP_ID, EXE_NAME } = identity;
+export const { PRODUCT_NAME, PUBLISHER, APP_ID, DATA_DIR_NAME, EXE_NAME } = identity;
 export const INSTALL_HINT = 'Install NSIS 3.x with `winget install --id NSIS.NSIS -e`, or set MAKENSIS to the full path of makensis.exe.';
 
 const appRoot = path.resolve(import.meta.dirname, '..');
@@ -26,7 +26,7 @@ export const RELEASES = path.join(repoRoot, 'releases');
 const INSTALL_PATH_BUDGET = 254;
 
 export function installerFileName(version) {
-  return `OpenClaude-Desktop-${version}-win32-x64-setup.exe`;
+  return `Agentic-Studio-${version}-win32-x64-setup.exe`;
 }
 
 export function installerOutput(version) {
@@ -53,7 +53,7 @@ const P = (name) => `\${${name}}`;
 
 export function renderNsis({
   version, appDir, output, icon,
-  productName = PRODUCT_NAME, publisher = PUBLISHER, appId = APP_ID, exeName = EXE_NAME,
+  productName = PRODUCT_NAME, publisher = PUBLISHER, appId = APP_ID, dataDirName = DATA_DIR_NAME, exeName = EXE_NAME,
   appSizeKb, maxInstallDirLength,
 } = {}) {
   if (typeof appDir !== 'string' || !path.isAbsolute(appDir)) throw new Error('appDir must be an absolute path.');
@@ -71,6 +71,7 @@ export function renderNsis({
   const iconFile = nsisValue(icon, 'icon');
   const exe = nsisValue(exeName, 'exeName');
   const id = nsisValue(appId, 'appId');
+  const dataDir = nsisValue(dataDirName, 'dataDirName');
   const outputName = nsisValue(path.basename(output), 'output');
 
   const lines = [
@@ -89,12 +90,13 @@ export function renderNsis({
     `!define PRODUCT_VERSION "${displayVersion}"`,
     `!define PRODUCT_PUBLISHER "${vendor}"`,
     `!define APP_ID "${id}"`,
+    `!define DATA_DIR_NAME "${dataDir}"`,
     `!define EXE_NAME "${exe}"`,
     `!define APP_REG_KEY "Software\\${vendor}\\${product}"`,
     `!define UNINSTALL_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${product}"`,
     '!define UNINSTALL_EXE "Uninstall.exe"',
-    '!define APP_MARKER ".openclaude-desktop"',
-    '!define APP_MARKER_BACKUP ".openclaude-desktop.install"',
+    '!define APP_MARKER ".agentic-studio"',
+    '!define APP_MARKER_BACKUP ".agentic-studio.install"',
     `!define APP_DIR "${app}"`,
     `!define ICON_FILE "${iconFile}"`,
     `!define OUTPUT_FILE "${out}"`,
@@ -116,7 +118,7 @@ export function renderNsis({
     `VIAddVersionKey /LANG=1033 "FileDescription" "${P('PRODUCT_NAME')} Setup"`,
     `VIAddVersionKey /LANG=1033 "FileVersion" "${P('PRODUCT_VERSION')}"`,
     `VIAddVersionKey /LANG=1033 "ProductVersion" "${P('PRODUCT_VERSION')}"`,
-    `VIAddVersionKey /LANG=1033 "LegalCopyright" "OpenClaude Desktop contributors"`,
+    `VIAddVersionKey /LANG=1033 "LegalCopyright" "Agentic Studio contributors"`,
     `VIAddVersionKey /LANG=1033 "OriginalFilename" "${outputName}"`,
     '',
     '!define MUI_ABORTWARNING',
@@ -168,7 +170,7 @@ export function renderNsis({
     '  SetOutPath "$INSTDIR"',
     `  File /r "${P('APP_DIR')}\\*"`,
     '  FileOpen $0 "$INSTDIR\\${APP_MARKER}" w',
-    `  FileWrite $0 "${P('PRODUCT_NAME')} ${P('PRODUCT_VERSION')}$\\r$\\nInstalled by the OpenClaude Desktop setup program. Remove this marker only if you intend to remove the folder by hand.$\\r$\\n"`,
+    `  FileWrite $0 "${P('PRODUCT_NAME')} ${P('PRODUCT_VERSION')}$\\r$\\nInstalled by the ${P('PRODUCT_NAME')} setup program. Remove this marker only if you intend to remove the folder by hand.$\\r$\\n"`,
     '  FileClose $0',
     '  FileOpen $0 "$INSTDIR\\${APP_MARKER_BACKUP}" w',
     `  FileWrite $0 "${P('PRODUCT_NAME')} ${P('PRODUCT_VERSION')}$\\r$\\n"`,
@@ -217,13 +219,13 @@ export function renderNsis({
     '  ; uninstall keeps them unless the user explicitly says otherwise. Silent uninstall',
     '  ; (/S) always keeps them: an unattended run must never delete conversations.',
     '  IfSilent keep_user_data',
-    `  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also delete your conversations, settings, and sign-in data?$\\r$\\n$\\r$\\nThey are stored in:$\\r$\\n$APPDATA\\${P('PRODUCT_NAME')}$\\r$\\n$\\r$\\nChoose No to keep them (recommended). OpenCode's own sign-in data is managed by OpenCode and is not removed." IDNO keep_user_data`,
-    `  RMDir /r "$APPDATA\\${P('PRODUCT_NAME')}"`,
+    `  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also delete your conversations, settings, and sign-in data?$\\r$\\n$\\r$\\nThey are stored in:$\\r$\\n$APPDATA\\${P('DATA_DIR_NAME')}$\\r$\\n$\\r$\\nChoose No to keep them (recommended). OpenCode's own sign-in data is managed by OpenCode and is not removed." IDNO keep_user_data`,
+    `  RMDir /r "$APPDATA\\${P('DATA_DIR_NAME')}"`,
     '  keep_user_data:',
     '',
     '  ; Only recurse when this is a folder the installer created. Keep a backup marker:',
     '  ; Windows/Defender can temporarily lock a file, and a retry must still know the',
-    '  ; folder belongs to OpenClaude after the first cleanup attempt.',
+    '  ; folder belongs to this app after the first cleanup attempt.',
     `  ${P('If')} ${P('FileExists')} "$INSTDIR\\${P('APP_MARKER')}"`,
     '    Goto remove_install',
     '  ${EndIf}',

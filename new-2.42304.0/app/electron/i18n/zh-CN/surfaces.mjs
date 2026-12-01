@@ -17,7 +17,7 @@ export default {
   'No scheduled tasks match your search.': '没有符合搜索条件的定时任务。',
   'Your scheduled tasks will appear here.': '你创建的定时任务会显示在这里。',
   'Delete scheduled task?': '删除定时任务？', 'This removes the schedule. Existing conversations and files are kept.': '将移除此定时任务。已有会话和文件会保留。',
-  'Scheduled tasks run while OpenClaude Desktop is open and this computer is awake. Missed runs are skipped when the app restarts.': '定时任务需要 OpenClaude Desktop 保持运行，且电脑未进入睡眠。重启 App 时会跳过错过的运行时间。',
+  'Scheduled tasks run while Agentic Studio is open and this computer is awake. Missed runs are skipped when the app restarts.': '定时任务需要 Agentic Studio 保持运行，且电脑未进入睡眠。重启 App 时会跳过错过的运行时间。',
   'Uses this computer’s local time zone: {zone}': '使用此电脑的本地时区：{zone}',
   'Choose a time.': '请选择时间。', 'Choose a future time.': '请选择未来的时间。',
   'Once — {when}': '仅运行一次：{when}', 'Invalid schedule': '无效的时间设置',
@@ -536,4 +536,9 @@ export default {
   // R4i-routines RI3: host refusal of source-routine-cowork-adapters.jsx bridgeCall when no Scheduled page is mounted.
   'Scheduled tasks aren’t available right now.': '定时任务暂时不可用。',
   // R4i-routines end.
+  // V3-w13-chatfn-attachments (R9): Chat attachments (c752b32f8 Fs "Take a screenshot" / "Could not capture screen.",
+  // shared-7 "PDF converted to text"), and the image-budget band's dismiss control.
+  'Take a screenshot': '截取屏幕',
+  'Could not capture screen.': '无法截取屏幕。',
+  'PDF converted to text': 'PDF 已转换为文本',
 };

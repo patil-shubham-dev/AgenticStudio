@@ -20,6 +20,10 @@ import { StartMessage, useStartIntl } from "./source-code-start-adapters.jsx";
 import { HOST_GROWTHBOOK, hostGrowthBookFlag } from "./host-growthbook.mjs";
 import { TranscriptHostScope } from "./transcript-host-scope.mjs";
 
+// The clay mark's sheet loader (generated/working-line/activity-sprites.mjs): bounded retry + the fallback dot's
+// animation. The policy is a plain module so it can be tested without React or a browser.
+export { retrySheetLoad, ensureDotAnimation } from "./working-line-sheet-retry.mjs";
+
 export const WorkingLineHost = createContext({ textSize: "m" });
 
 // vendor-intl p / l (react-intl useIntl / FormattedMessage) over the local catalog (t() looks the English message up

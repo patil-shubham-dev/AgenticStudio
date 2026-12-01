@@ -10,15 +10,21 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const app = fileURLToPath(new URL('..', import.meta.url));
-const electron = path.join(app, 'node_modules/.bin/electron');
+// Windows has no executable extensionless shim: %APPDATA%\npm and node_modules\.bin hold electron.cmd,
+// which spawnSync cannot run without a shell, so point at the unpacked electron.exe there.
+const electron = process.platform === 'win32'
+  ? path.join(app, 'node_modules/electron/dist/electron.exe')
+  : path.join(app, 'node_modules/.bin/electron');
 const skip = process.env.PREVIEW_ELECTRON !== '1' ? 'set PREVIEW_ELECTRON=1 to run the Electron preview check' : !fs.existsSync(electron) ? 'electron is not installed' : false;
 
 test('preview tools drive a dev server page in the real preview service', { skip, timeout: 180000 }, () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-electron-test-'));
+  const env = { ...process.env, PREVIEW_TEST_TMP: tmp, PREVIEW_TEST_NODE: process.execPath };
+  // Electron runs as Node when ELECTRON_RUN_AS_NODE is merely present (even ""): the fixture needs the app module.
+  delete env.ELECTRON_RUN_AS_NODE;
   try {
     const run = spawnSync(electron, [path.join(app, 'tests/fixtures/preview-service-electron.cjs')], {
-      cwd: app, encoding: 'utf8', timeout: 170000,
-      env: { ...process.env, PREVIEW_TEST_TMP: tmp, PREVIEW_TEST_NODE: process.execPath, ELECTRON_RUN_AS_NODE: '' },
+      cwd: app, encoding: 'utf8', timeout: 170000, env,
     });
     const line = run.stdout.split('\n').find((text) => text.startsWith('{'));
     assert.ok(line, `no result from Electron: ${run.stderr.slice(-2000)}`);

@@ -35,7 +35,7 @@ test('official bindings: KBe mcp_app, UV stands-alone, m2e / e0 mounts, lt match
   assert.equal(count(raw('shared-156-Bikz018e.js'), 'function pb(e){return e.replace(/[^a-zA-Z0-9_-]/g,"_")}'), 1);
 });
 
-test('mcpCallOf / officialToolName: core MCP calls, OpenClaude Desktop’s own server, OpenCode prefixes', () => {
+test('mcpCallOf / officialToolName: core MCP calls, Agentic Studio’s own server, OpenCode prefixes', () => {
   const rows = [
     [{ type: 'mcpToolCall', server: 'weather', tool: 'forecast' }, { server: 'weather', tool: 'forecast' }, 'mcp__weather__forecast'],
     [{ type: 'mcpToolCall', server: 'my server.v2', tool: 'chart' }, { server: 'my server.v2', tool: 'chart' }, 'mcp__my_server_v2__chart'],

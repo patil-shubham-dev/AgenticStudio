@@ -15,6 +15,27 @@ export const HOST_GROWTHBOOK = Object.freeze({
   __gb__3525173228: true,
   __gb__496524976: true,
 });
+/**
+ * The table key of a GrowthBook feature: shared-0 Do (`function Do(e){if(e.startsWith("__gb__"))return e.slice(6);…}`)
+ * turns a feature name into its id (the desktop's payload is keyed by id), so a generated reader that asks by name
+ * ("turnStatusRows") finds the same entry as one that asks by `__gb__<id>`.
+ */
+export function growthBookFlagKey(flag) {
+  const name = String(flag ?? "");
+  if (name.startsWith("__gb__")) return name;
+  let hash = 0;
+  for (let index = 0; index < name.length; index++) { hash = (hash << 5) - hash + name.charCodeAt(index); hash &= hash; }
+  return `__gb__${((hash & 4294967295) >>> 0).toString()}`;
+}
 export function hostGrowthBookFlag(flag) {
-  return HOST_GROWTHBOOK[flag] === true;
+  return HOST_GROWTHBOOK[growthBookFlagKey(flag)] === true;
+}
+// cds-core wave 8 (W8-M2): the two GrowthBook readers cds-core now holds the callers of, answered from this one
+// table (the host has no GrowthBook client): shared-0 Ru (isOn) — no client: false; a listed `true` is on, the same
+// answer as hostGrowthBookFlag (one reader, one table). shared-0 Ku (value) — no client: the caller's fallback;
+// a listed value is the feature's value (`?? fallback`, as officially).
+export const hostGrowthBookIsOn = hostGrowthBookFlag;
+export function hostGrowthBookValue(flag, fallback) {
+  const key = growthBookFlagKey(flag);
+  return (Object.hasOwn(HOST_GROWTHBOOK, key) ? HOST_GROWTHBOOK[key] : undefined) ?? fallback;
 }

@@ -10,7 +10,7 @@ import { ELICITATION } from "../src/approval-card-model.mjs";
 test("rY/nY: the composer line, the dialog per reason and platform, and main's rejection messages", () => {
   assert.equal(gitWarning("missing"), "Git is required to use a worktree.");
   assert.equal(gitWarning("startup_failed"), "Git is installed but isn’t working.");
-  assert.equal(gitWarning("exec_blocked"), "Your system blocked OpenClaude Desktop from running Git.");
+  assert.equal(gitWarning("exec_blocked"), "Your system blocked Agentic Studio from running Git.");
   const mac = gitDialogCopy({ reason: "missing", platform: "darwin" });
   assert.deepEqual([mac.title, mac.confirmLabel, mac.cancelLabel, mac.action, mac.command, mac.url],
     ["Install Git", "Download Git", "Not now", "download", "xcode-select --install", "https://git-scm.com/download/mac"]);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clampSize, cleanTitle, commandProblem, isBusyProcess, isInput, isSessionId, isTerminalId, lastLines, nextNumber, ownerKey, stripAnsi,
+  clampSize, cleanTitle, commandProblem, isBusyProcess, isInput, isSessionId, isTerminalId, lastLines, nextNumber, ownerKey, shellFlavor, stripAnsi,
   terminalLines, trimOutput,
 } from '../electron/terminal-model.mjs';
 import {
@@ -47,14 +47,17 @@ test('screen text: escape sequences stripped, carriage returns and backspaces ap
 });
 
 test('busy: the foreground program is neither the shell nor the program seen at its first prompt', () => {
-  assert.equal(isBusyProcess('zsh', '/bin/zsh'), false);
-  assert.equal(isBusyProcess('-zsh', '/bin/zsh'), false);
-  assert.equal(isBusyProcess('node', '/bin/zsh'), true);
-  assert.equal(isBusyProcess('bash', '/bin/sh', 'bash'), false);
-  assert.equal(isBusyProcess('', '/bin/zsh'), null);
+  // ConPTY (Windows) reports only the shell, so the answer is unknown there; these are the POSIX process names.
+  const posix = { platform: 'darwin' };
+  assert.equal(isBusyProcess('zsh', '/bin/zsh', null, posix), false);
+  assert.equal(isBusyProcess('-zsh', '/bin/zsh', null, posix), false);
+  assert.equal(isBusyProcess('node', '/bin/zsh', null, posix), true);
+  assert.equal(isBusyProcess('bash', '/bin/sh', 'bash', posix), false);
+  assert.equal(isBusyProcess('', '/bin/zsh', null, posix), null);
   // The idle program caught while a login profile ran path_helper: the shell back at its prompt is still idle.
-  assert.equal(isBusyProcess('bash', '/bin/sh', 'path_helper'), false);
-  assert.equal(isBusyProcess('path_helper', '/bin/zsh', 'zsh'), true);
+  assert.equal(isBusyProcess('bash', '/bin/sh', 'path_helper', posix), false);
+  assert.equal(isBusyProcess('path_helper', '/bin/zsh', 'zsh', posix), true);
+  assert.equal(isBusyProcess('node', 'C:\\Windows\\System32\\cmd.exe', null, { platform: 'win32' }), null);
 });
 
 test('run_in_terminal command checks refuse lines the prompt would wait on or that reach into shell hooks', () => {
@@ -69,6 +72,24 @@ test('run_in_terminal command checks refuse lines the prompt would wait on or th
   for (const [command, pattern] of Object.entries(refused)) assert.match(String(commandProblem(command)), pattern, JSON.stringify(command));
   assert.match(commandProblem('x'.repeat(2001)), /too long/);
   assert.match(commandProblem(42), /empty/);
+});
+
+test('a Windows PowerShell 5.1 tab refuses && and || before the approval card', () => {
+  const ps5 = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const pwsh = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe';
+  assert.equal(shellFlavor(ps5), 'powershell-5');
+  assert.equal(shellFlavor(pwsh), 'powershell');
+  assert.equal(shellFlavor('C:\\Windows\\System32\\cmd.exe'), 'cmd');
+  assert.equal(shellFlavor('/bin/zsh'), 'posix');
+  assert.equal(shellFlavor(null), 'posix');
+  assert.match(String(commandProblem('npm ci && npm test', { shell: ps5 })), /does not accept &&/);
+  assert.match(String(commandProblem('npm test || echo failed', { shell: ps5 })), /does not accept \|\|/);
+  // Quoted text is data, not syntax: a grep pattern, an echo, or a script passed with -e keeps its `&&`.
+  for (const ok of ['git log --grep="a&&b"', "echo 'x || y'", 'node -e "if (a && b) c()"']) assert.equal(commandProblem(ok, { shell: ps5 }), null, ok);
+  // PowerShell 7 has the operator, and so does a POSIX shell.
+  assert.equal(commandProblem('npm ci && npm test', { shell: pwsh }), null);
+  assert.equal(commandProblem('npm ci && npm test'), null);
+  assert.equal(commandProblem('a; b', { shell: ps5 }), null);
 });
 
 test('run_in_terminal refuses history expansion, so what runs is exactly the approved line', () => {

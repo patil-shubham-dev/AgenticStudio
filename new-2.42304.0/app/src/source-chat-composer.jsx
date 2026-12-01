@@ -9,6 +9,7 @@ import { SourceMenu } from './source-menu.jsx';
 import { Icon } from './icons';
 import { permissionLabel } from './source-permission-menu.jsx';
 import { t } from '../electron/i18n/index.mjs';
+import { IMAGE_LIMIT_DISMISSED_KEY, imageLimitDismissal } from './chat-attachment-model.mjs';
 
 function Editor({ node, measure, disabled, minLines, current, preview }) {
   const layout = useContext(Layout);
@@ -74,4 +75,24 @@ export function SourceChatComposer({ editorNode, attachments, draft, scope, curr
       {effort && <><SourceMenu.Separator /><SourceMenu.Item onClick={() => { setFolderAnchor(null); onMenu('effort', folderAnchor); }}>{t('Effort')}: {effortLabel}</SourceMenu.Item></>}
     </SourceMenu.Popup>}
   </>;
+}
+
+// w13-close-chat-composer (chatfn-attachments-03): shared-7 Cv's warning as the composer band shows it. The rules
+// (IMAGE_LIMIT_DISMISSED_KEY, imageLimitDismissal) are pure and live in chat-attachment-model.mjs; the official band is a
+// CDS Banner (variant neutral, no icon) in the composer's beforeComposer slot, and this host has no banner shell in the
+// Chat card, so they render as the card's muted status row with a dismiss control.
+const readDismissed = () => { try { return window.localStorage.getItem(IMAGE_LIMIT_DISMISSED_KEY) ?? ''; } catch { return ''; } };
+export function ChatImageLimitNotice({ notice, conversationId = null, pagesGate = false }) {
+  const [stored, setStored] = useState(() => (typeof window === 'undefined' ? '' : readDismissed()));
+  if (!notice) return null;
+  const { hidden, next } = imageLimitDismissal({ stored, conversationId, reached: notice.key === 'max', pagesGate });
+  if (hidden) return null;
+  const dismiss = next === null ? undefined : () => {
+    try { window.localStorage.setItem(IMAGE_LIMIT_DISMISSED_KEY, next); } catch { /* storage off: dismissed for this view only */ }
+    setStored(next);
+  };
+  return <div className="sc-warning-row sc-image-limit-band" role="status" data-tone="info" data-image-limit={notice.key}>
+    <span className="sc-warning-text">{notice.text}</span>
+    {dismiss && <button type="button" className="sc-image-limit-dismiss" aria-label={t('Dismiss')} onClick={dismiss}><Icon name="X" size={12} /></button>}
+  </div>;
 }

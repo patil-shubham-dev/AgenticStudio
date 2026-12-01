@@ -16,10 +16,12 @@ const path = require("node:path");
 const HOST_NAME = "com.openclaude.chrome_bridge";
 // The ID Chrome derives from the public key in claude-ext/manifest.json ("key"): fixed so allowed_origins matches.
 const EXTENSION_ID = "gackkfbnmmbigiaafjakioegnbjakdef";
-const METHODS = new Set(["execute_tool", "get_status", "permission_request", "tool_response", "notification", "cancel_tool"]);
+const METHODS = new Set(["execute_tool", "get_status", "permission_request", "tool_response", "notification", "cancel_tool", "tools/list"]);
 // Chrome refuses a message from a host larger than 1 MB; one to a host may be up to 4 GB (we stop at 64 MB).
 const MAX_TO_EXTENSION = 1024 * 1024;
 const MAX_FRAME = 64 * 1024 * 1024;
+// Bound the host's correlation table so a stalled extension cannot grow it without limit.
+const MAX_PENDING = 1024;
 
 /** The folder the hosts' sockets live in (<pid>.sock each): /tmp/openclaude-chrome-bridge-<user>, like Claude's own
  * /tmp/claude-mcp-browser-bridge-<user>. OPENCLAUDE_CHROME_BRIDGE_DIR overrides it (the P0 check's own folder).
@@ -85,4 +87,4 @@ function validMessage(message) {
   return !!message && typeof message === "object" && !Array.isArray(message) && METHODS.has(message.method);
 }
 
-module.exports = { HOST_NAME, EXTENSION_ID, METHODS, MAX_TO_EXTENSION, MAX_FRAME, socketDir, hostEndpoint, endpointOf, encode, FrameReader, validMessage };
+module.exports = { HOST_NAME, EXTENSION_ID, METHODS, MAX_TO_EXTENSION, MAX_FRAME, MAX_PENDING, socketDir, hostEndpoint, endpointOf, encode, FrameReader, validMessage };

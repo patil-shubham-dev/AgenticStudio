@@ -1,4 +1,4 @@
-// OpenClaude Desktop Bridge — content script.
+// Agentic Studio Bridge — content script.
 // Injected by the service worker into a tab only when a tool acts on it (chrome.scripting, isolated world: the page's
 // own scripts can't see or change anything here). It reads the page as an accessibility tree and hands out refs.
 //

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   IMAGE_MAX_BYTES, IMAGE_TYPE_ERROR, IMAGE_SIZE_ERROR, IMAGE_PROCESS_ERROR, IMAGE_MODEL_ERROR, trimMessage, maxImagesMessage,
   stageFiles, markReady, markFailed, removeAttachment, attachmentInputs, attachmentsReady, imageMime, modelAcceptsImages, skillChipInput,
+  commentAnnotation, annotationWhere, annotationText, annotationClickTarget, makeSnippet, snippetText,
+  HELD_TEXT_MAX, isHeldText, makeHeldText, withHeldText, editHeldText,
 } from "../src/composer-attachments-model.mjs";
 
 const makeId = (index) => `id-${index}`;
@@ -141,4 +143,60 @@ test("a core that reads images for a model without vision (imageFallback) takes 
   assert.deepEqual(inputs(entries), [{ type: "mention", name: "shot.png", path: "/tmp/shot.png" }]);
   const normal = ready(stage([], [png], { makeId: () => "b" }).entries, "b", { path: "/tmp/shot.png" });
   assert.deepEqual(inputs(normal), [{ type: "localImage", path: "/tmp/shot.png" }]);
+});
+
+test("a saved line comment becomes the snippet's annotation tile, Windows paths included", () => {
+  const note = commentAnnotation({ path: "C:\\work\\src\\app.ts", start: 12, end: 14, body: "why this matters", source: "diff", side: "deletions" });
+  assert.equal(note.source, "diff");
+  assert.equal(note.startLine, 12);
+  assert.equal(note.endLine, 14);
+  assert.equal(note.side, "deletions");
+  // The last segment of a Windows path is the one after the last separator of either kind.
+  assert.equal(annotationWhere(note), "app.ts:12-14");
+  assert.equal(annotationText(note, "app.ts:12-14"), "why this matters");
+  assert.deepEqual(annotationClickTarget(note), { pane: "changes", path: "C:\\work\\src\\app.ts", anchor: { side: "deletions", line: 14 } });
+  // A file comment opens the Files pane.
+  const file = commentAnnotation({ filePath: "/w/app.ts", startLine: 3, source: "file" });
+  assert.deepEqual(annotationClickTarget(file), { pane: "files", path: "/w/app.ts", line: 3 });
+  assert.equal(annotationWhere(file), "app.ts:3");
+  // An entry that names no file, or an impossible line, is no annotation.
+  assert.equal(commentAnnotation(null), null);
+  assert.equal(commentAnnotation({ path: "/w/app.ts", start: 0 }), null);
+  // The snippet keeps the annotation; a plain snippet is unchanged.
+  const snippet = makeSnippet("code here", { annotation: { path: "/w/app.ts", start: 2, body: "note" } });
+  assert.equal(snippet.annotation.filePath, "/w/app.ts");
+  assert.equal(snippet.annotation.startLine, 2);
+  assert.equal(makeSnippet("plain").annotation, undefined);
+});
+
+test("attach markers ride the snippet quotes for a Code session, and stay off by default", () => {
+  const entries = [{ kind: "snippet", text: "one\ntwo", label: "App.ts", terminalTabId: "t1" }];
+  assert.equal(snippetText(entries), "> one\n> two\n\n");
+  assert.equal(snippetText(entries, { attachMarkers: true }), "<!-- attach: App.ts | tab:t1 -->\n> one\n> two\n\n");
+  // A label with a line break or a marker delimiter is flattened.
+  assert.equal(snippetText([{ kind: "snippet", text: "x", label: "a\nb --> c" }], { attachMarkers: true }),
+    "<!-- attach: a b  c -->\n> x\n\n");
+  // No snippet, no text.
+  assert.equal(snippetText([], { attachMarkers: true }), "");
+});
+
+test("a saved draft too long for the editor is held as a text pill and sent before the composer text", () => {
+  assert.equal(isHeldText("short"), false);
+  assert.equal(isHeldText("x".repeat(HELD_TEXT_MAX)), false);
+  assert.equal(isHeldText("x".repeat(HELD_TEXT_MAX + 1)), true);
+  assert.equal(isHeldText(null), false);
+  const held = makeHeldText("the draft");
+  assert.equal(held.kind, "text");
+  assert.equal(held.status, "ready");
+  assert.equal(held.text, "the draft");
+  assert.ok(held.id);
+  assert.equal(withHeldText([held], "typed"), "the draft\n\ntyped");
+  assert.equal(withHeldText([held], ""), "the draft");
+  assert.equal(withHeldText([], "typed"), "typed");
+  // An empty held text is dropped.
+  assert.equal(withHeldText([{ kind: "text", text: "" }], "typed"), "typed");
+  // Saving replaces the held text and nothing else.
+  const edited = editHeldText([held, { kind: "snippet", id: "s1" }], held.id, "new draft");
+  assert.equal(edited[0].text, "new draft");
+  assert.equal(edited[1].text, undefined);
 });

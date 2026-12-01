@@ -14,8 +14,8 @@
 // hide_all_nested_sessions / show_all_nested_sessions (shared-20 _S; sidebar-palette-model.mjs, sidebarNestedCommands).
 import React, { useCallback, useId, useMemo, useState } from 'react';
 import { CdsDropdown } from './generated/view-tabs/shared-frame-BfjMqbuN.js';
-import { useStartIntl } from './source-code-start-adapters.jsx';
-import { useSidebarOverlayGate, useStatusGrouping, useIsDesktopApp, useSidebarSectionsStore } from './source-sidebar-sections-adapters.jsx';
+import { StartMessage, useStartIntl } from './source-code-start-adapters.jsx';
+import { useSidebarOverlayGate, useStatusGrouping, useIsDesktopApp, useSidebarSectionsStore, useSideChatRowsShown, writeSideChatRows } from './source-sidebar-sections-adapters.jsx';
 import { useLazyMenu, useOverflowMenuFlag, useCloseWhenSidebarHides } from './generated/sidebar-sections/menu-triggers.mjs';
 import { useDirection } from './generated/sidebar-sections/direction.mjs';
 import { useCdsDensity } from './generated/sidebar-sections/cds-helpers.mjs';
@@ -30,6 +30,7 @@ import {
 } from './generated/code-current/sidebar-filter-controls.mjs';
 import { normalizeSidebarPreferences } from './sidebar-model.js';
 import { sessionListNotAtDefaults, sessionListResetSteps, CODE_ROUTINES_SECTION_HOST } from './sidebar-filter-current-model.mjs';
+import { hostSideSessionFeatures } from './nested-less-side-chats.mjs';
 
 export { sidebarNestedCommands, sidebarViewAllValue } from './sidebar-filter-current-model.mjs';
 
@@ -49,7 +50,7 @@ export function writeSessionsEmptyGroups(emptyGroups) {
  * ascending / metadata / empty groups); `listRef`: the list element (gU moves focus to its first heading after a
  * keyboard regroup).
  */
-export function SourceCodeSidebarFilter({ preferences, listRef }) {
+export function SourceCodeSidebarFilter({ preferences, listRef, engine }) {
   const { handle, hasBody, triggerProps } = useLazyMenu();
   const [state, setState] = useState(CLOSED_FILTER_STATE);
   useSidebarRegroupFocus(listRef, state);
@@ -76,7 +77,7 @@ export function SourceCodeSidebarFilter({ preferences, listRef }) {
     <span className={trailingControlClass(state.open, false)}>
       {SidebarFilterTrigger({ handle, triggerProps: marked, open: state.open, label: intl.formatMessage(sidebarFilterMessages.groupAndSort), comfortable, sm: false, id })}
     </span>
-    {hasBody && <SessionListFilterMenu handle={handle} open={state.open} onOpenChange={onOpenChange} onRegroup={onRegroup} preferences={preferences} />}
+    {hasBody && <SessionListFilterMenu handle={handle} open={state.open} onOpenChange={onOpenChange} onRegroup={onRegroup} preferences={preferences} engine={engine} />}
   </>;
 }
 
@@ -94,7 +95,7 @@ export function SourceCodeSidebarFilter({ preferences, listRef }) {
  *   dt  "not at defaults" (sU shows Reset disabled while !dt), ft the reset.
  * mt's telemetry (claudeai.desktop.sidebar_settings.opened) and We's are not sent (D17).
  */
-export function SessionListFilterMenu({ handle, open, onOpenChange, onRegroup, preferences }) {
+export function SessionListFilterMenu({ handle, open, onOpenChange, onRegroup, preferences, engine }) {
   const prefs = normalizeSidebarPreferences(preferences);
   const intl = useStartIntl(), direction = useDirection();
   const statusGrouping = useStatusGrouping();
@@ -119,15 +120,25 @@ export function SessionListFilterMenu({ handle, open, onOpenChange, onRegroup, p
     if (steps.regroup) onRegroup?.(event?.detail === 0);
     clearSessionsGroupBy('code');
   };
+  // E81: Show › Side chats (upstream shared-22 Kk's HJ item), offered whenever the /btw tab strip is (btwChildSessions).
+  // The generated 2.42304.0 filter view has no slot inside its Show submenu, so the host adds the original item after
+  // the original content; its flag is the official fallback key (side-chat-rows-preference.mjs).
+  const sideChatRowsShown = useSideChatRowsShown();
+  const sideChatsOffered = hostSideSessionFeatures(engine).sideChatTabStripForRows;
+  const content = <CurrentSidebarFilterContent intl={intl} direction={direction}
+    groupOptions={groupOptions} groupBy={shown} onGroupBy={onGroupBy}
+    sortOptions={sortOptions} sortBy={sortBy} onSortBy={onSortBy}
+    ascending={sortAscendingShown(sortBy, ascending)} onAscending={onAscending}
+    metadata={metadata} onMetadata={() => writeSessionsMetadata(!metadata)}
+    routinesAvailable={CODE_ROUTINES_SECTION_HOST} emptyGroupsAvailable emptyGroups={emptyGroups} onEmptyGroups={() => writeSessionsEmptyGroups(!emptyGroups)}
+    resetAvailable={sessionListNotAtDefaults({ shown, fallback, sortBy, ascending, emptyGroups })} onReset={onReset} />;
   return <CdsDropdown.Root handle={handle} open={open} onOpenChange={(next, details) => onOpenChange(next, details?.trigger?.id)}>
     <CdsDropdown.Popup side="bottom" align="end" sideOffset={4}>
-      <CurrentSidebarFilterContent intl={intl} direction={direction}
-        groupOptions={groupOptions} groupBy={shown} onGroupBy={onGroupBy}
-        sortOptions={sortOptions} sortBy={sortBy} onSortBy={onSortBy}
-        ascending={sortAscendingShown(sortBy, ascending)} onAscending={onAscending}
-        metadata={metadata} onMetadata={() => writeSessionsMetadata(!metadata)}
-        routinesAvailable={CODE_ROUTINES_SECTION_HOST} emptyGroupsAvailable emptyGroups={emptyGroups} onEmptyGroups={() => writeSessionsEmptyGroups(!emptyGroups)}
-        resetAvailable={sessionListNotAtDefaults({ shown, fallback, sortBy, ascending, emptyGroups })} onReset={onReset} />
+      {sideChatsOffered ? [content,
+        <CdsDropdown.Separator key="side-chats-separator" />,
+        <CdsDropdown.Item key="side-chats" checked={sideChatRowsShown} keepOpen onClick={() => writeSideChatRows(!sideChatRowsShown)}>
+          <StartMessage defaultMessage="Side chats" id="t9g/H2fK6D" />
+        </CdsDropdown.Item>] : content}
     </CdsDropdown.Popup>
   </CdsDropdown.Root>;
 }

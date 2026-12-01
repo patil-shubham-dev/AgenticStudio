@@ -1001,7 +1001,7 @@ function createTerminalService(options = {}) {
     });
   }
 
-  return { call, input, install, agent, ownerOf, runningCommands, closeOwner, dispose, sweep, pollBusy,
+  return { call, input, install, agent, ownerOf, runningCommands, closeOwner, dispose, sweep, pollBusy, shellPath,
     get size() { return records.size; } };
 }
 

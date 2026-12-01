@@ -1,11 +1,11 @@
 // Which transcript items are computer-use steps, and what each one does: shared by the renderer (src/computer-use-model.mjs,
 // the step rows) and the main process (in-use.cjs, the docked strip and the screen glow), so both read the same shapes.
-// A core reports a step either as OpenClaude Desktop's own item {type: "computerUse", id, status, action, screenshot?,
+// A core reports a step either as Agentic Studio's own item {type: "computerUse", id, status, action, screenshot?,
 // app?, display?}, or as an ordinary tool call in one of the shapes agents use:
 //   Anthropic computer tool   name "computer", {action: "left_click", coordinate: [x, y], text?, scroll_direction?, …}
 //   OpenAI computer use       {action: {type: "click", x, y, button?} | {type: "type", text} | {type: "keypress", keys} | …}
 //   computer-use MCP servers  tools named left_click / type / key / scroll / screenshot / … with {coordinate: [x, y]} or {x, y}
-//   OpenClaude Desktop's own  request_access and app_* on its code_desktop server (electron/agent-tools/computer-use.mjs)
+//   Agentic Studio's own  request_access and app_* on its code_desktop server (electron/agent-tools/computer-use.mjs)
 // computerUseAction() normalizes all of them to one action, or null for anything else. Pure: no i18n, no DOM.
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const num = (value) => (typeof value === "number" && Number.isFinite(value) ? Math.round(value) : null);

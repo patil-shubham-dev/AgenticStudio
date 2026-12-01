@@ -91,9 +91,12 @@ npm run test:install:win
 
 `scripts/win-install-smoke.mjs` 在临时目录里静默安装、静默卸载（约 10–12 分钟，两轮 933 MB 的安装/卸载）：
 
-1. 静默安装后确认 exe、卸载程序和两个安装标记（`.openclaude-desktop`、`.openclaude-desktop.install`）都在；
-2. 静默卸载并等待安装目录真正消失——NSIS 卸载器会把自己复制到 `%TEMP%` 再执行，启动进程几秒就退出，
-   不能用「启动进程退出」当「卸载完成」；
+1. 静默安装后确认 exe、卸载程序和两个安装标记（`.openclaude-desktop`、`.openclaude-desktop.install`）都在，
+   并逐项核对「应用和功能」条目（名称、发布者、版本、安装位置、`DisplayIcon`、`UninstallString`、
+   `QuietUninstallString`）、应用注册项（`ApplicationId`、`Version`）、开始菜单的两个快捷方式、
+   静默安装不会创建可选桌面快捷方式，以及 exe 的 `FileDescription` / `ProductName` / `CompanyName`；
+2. 静默卸载并等待安装目录真正消失，同时确认卸载项、应用注册项和开始菜单目录都被删掉——NSIS 卸载器会把自己
+   复制到 `%TEMP%` 再执行，启动进程几秒就退出，不能用「启动进程退出」当「卸载完成」；
 3. 第二轮装完删掉主标记再卸载，验证只靠备份标记也能识别并删干净（模拟第一轮清理被锁文件打断的情形）；
 4. 最后对比 `%APPDATA%\OpenClaude Desktop` 快照：有文件消失或体积变化即失败；应用正在运行时它自己会改写
    GPU 缓存和 SQLite `-wal` 文件，这类变化只报告不算失败，所以默认在应用运行时直接拒绝测试，
@@ -105,6 +108,29 @@ npm run test:install:win
 若实时杀毒软件反复让解包卡住（进度停在几十个文件且数分钟不动，报错里会带卡住时的文件数），可在
 Windows 安全中心 › 病毒和威胁防护设置 › 排除项，把 `%TEMP%\openclaude-smoke` 加入文件夹排除后重跑；
 该目录只在冒烟测试期间存在。
+
+## 签名与应用控制（发布前置条件）
+
+构建脚本已经带签名钩子，但这次构建没有配置证书，所以 `releases/` 里的产物是未签名文件
+（`Get-AuthenticodeSignature` 为 `NotSigned`）。在启用了 **Smart App Control / Windows Defender
+Application Control** 的机器上，未签名安装包可能被 `VerifiedAndReputableDesktop` 策略直接拦截：
+PowerShell 报「An Application Control policy has blocked this file」，Node 报 `spawn UNKNOWN`，
+代码完整性事件 3033/3077 会记录被拦的文件。这不是安装包内容的问题，也不会被重试或换目录绕过。
+
+签名用 `scripts/sign-windows.mjs`：把 `WINDOWS_SIGN_CERT` 指向 `.pfx`（密码放 `WINDOWS_SIGN_PASSWORD`），
+或用 `WINDOWS_SIGN_CERT_SHA1` 指定证书库里的 40 位指纹；`signtool.exe` 从 Windows SDK 或 `WINDOWS_SIGNTOOL`
+查找，时间戳用 `WINDOWS_SIGN_TIMESTAMP_URL`。然后运行：
+
+```powershell
+cd app
+npm run package:win:signed     # 没有证书时直接失败，不会悄悄产出未签名包
+```
+
+发布前必须用受信任的代码签名证书签名安装包（以及 exe、卸载程序）。签名后在干净机器上重跑一次
+`npm run test:install:win` 和交互安装，才算完成真机验证。
+
+**不要**为了安装成功去关闭 Smart App Control / WDAC、加全局排除项或改策略——这会降低整台机器的安全性，
+也不代表用户拿到的安装包可用。没有证书时，只能在未启用应用控制的机器上验证，或明确把这项列为未验证。
 
 ## 便携版注意
 
@@ -126,8 +152,10 @@ Windows 安全中心 › 病毒和威胁防护设置 › 排除项，把 `%TEMP%
 
 ## 发布前仍需在真机上确认
 
-打包脚本和安装包配置已经在 Windows x64 上跑通（NSIS 编译、静默安装到临时目录、静默卸载、用户数据保留），
-但完整安装包还要逐项确认：
+打包脚本和安装包配置已经在 Windows x64 上跑通（NSIS 编译、安装/卸载逻辑的单元测试、脚本语法检查），
+冒烟测试也已经扩展为校验「应用和功能」条目、快捷方式和 exe 品牌信息。但当前 304 MB 的安装包未签名，
+在这台机器上被应用控制策略拦截，**完整的静默安装/卸载还没有在新构建上跑通**；签名或换到未启用应用控制的
+机器后需要重跑。完整安装包还要逐项确认：
 
 - 安装后的 exe 能启动，窗口按钮可用，拖动标题栏能移动窗口，任务栏图标和通知归组正确；
 - 开始菜单、可选桌面快捷方式、安装完启动和「应用和功能」里的卸载项都指向正确位置；

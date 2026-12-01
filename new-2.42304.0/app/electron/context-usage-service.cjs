@@ -1,6 +1,6 @@
 "use strict";
 // context-breakdown: the per-category context counts of the session rail's Context card (2.42304.0 c2d611398 H, the
-// /context breakdown). The original asks Claude Code for `get_context_usage`; OpenClaude Desktop's cores do not answer
+// /context breakdown). The original asks Claude Code for `get_context_usage`; Agentic Studio's cores do not answer
 // that, so this service produces the counts the renderer turns into the same report (src/context-breakdown-model.mjs,
 // with the thread's tokenUsage total, window and auto-compact threshold):
 //
@@ -15,7 +15,7 @@
 //                        host knows put them in front of the model (every bridge: natively, or the bridge appends them;
 //                        not Codex, which is not known to), as Claude Code 2.1.299 counts them: `## code_desktop\n<text>`;
 //                        the user's MCP servers' instructions are not reported by mcpServerStatus/list: not counted
-//        MCP tools       OpenClaude Desktop's code_desktop tools as this session's server lists them (exact definitions),
+//        MCP tools       Agentic Studio's code_desktop tools as this session's server lists them (exact definitions),
 //                        plus the user's MCP servers' tools the core reports with input schemas (mcpServerStatus/list);
 //                        the code_desktop groups still waiting behind load_tools are "MCP tools (deferred)"
 //        Skills          the enabled skills' names and descriptions (skills/list), the catalog the model is shown

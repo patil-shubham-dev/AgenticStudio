@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const service = require('../electron/workflow-service.cjs');
 
-const EXE = 'C:\\Users\\张三\\OpenClaude Desktop\\OpenClaude Desktop.exe';
+const EXE = 'C:\\Users\\张三\\Agentic Studio\\Agentic Studio.exe';
 
 // A runner stand-in: records the fork options and the start message, then exits.
 function fakeFork(seen) {
@@ -49,7 +49,7 @@ test('R8: a core on the app executable runs as Node (Windows compares the path c
   const other = await launch({ platform: 'win32', core: { command: 'C:\\Program Files\\nodejs\\node.exe', args: ['bridge.mjs', 'app-server', '--stdio'] }, spawnCommand: passthrough });
   assert.equal(other.options.env.CODE_DESKTOP_CORE_RUN_AS_NODE, undefined, 'an installed Node needs no ELECTRON_RUN_AS_NODE');
   // macOS: exact comparison, as before.
-  const mac = '/Applications/OpenClaude Desktop.app/Contents/MacOS/OpenClaude Desktop';
+  const mac = '/Applications/Agentic Studio.app/Contents/MacOS/Agentic Studio';
   assert.equal((await launch({ platform: 'darwin', execPath: mac, core: { command: mac, args: ['b.mjs'] } })).options.env.CODE_DESKTOP_CORE_RUN_AS_NODE, '1');
   assert.equal((await launch({ platform: 'darwin', execPath: mac, core: { command: mac.toLowerCase(), args: ['b.mjs'] } })).options.env.CODE_DESKTOP_CORE_RUN_AS_NODE, undefined);
   assert.equal((await launch({ platform: 'darwin', execPath: mac, core: { command: '/opt/homebrew/bin/node', args: ['b.mjs'] } })).options.env.CODE_DESKTOP_CORE_RUN_AS_NODE, undefined);

@@ -22,7 +22,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 /** The app's side of the channel: hello/welcome, list, call (agent-tools-host.cjs serve). */
 async function fakeChannel(dir, token) {
   const seen = { hellos: [], lists: 0, calls: [] }
-  const socketPath = path.join(dir, 's')
+  // Windows has no filesystem unix sockets (production listens on a named pipe — agent-tools-host.cjs); mirror it.
+  const socketPath = process.platform === 'win32'
+    ? `\\\\.\\pipe\\openclaude-tools-test-${process.pid}-${Math.random().toString(36).slice(2)}`
+    : path.join(dir, 's')
   const server = net.createServer((socket) => {
     let buffer = ''
     let hello = null

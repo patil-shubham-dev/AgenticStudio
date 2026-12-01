@@ -22,10 +22,10 @@ const PATTERNS = [
   [/^(.+) isn’t in your Gemini CLI settings\. It comes from a project’s \.gemini\/settings\.json or an extension; remove it there\.$/,
     (name) => t("{name} isn’t in your Gemini CLI settings. It comes from a project’s .gemini/settings.json or an extension; remove it there.", { name })],
   // MiniMax: a session begun in mcode's terminal runs in the user's own MiniMax home (agents/minimax.js permissionWarning).
-  [/^This conversation was started in MiniMax Code's terminal, so it runs in your own MiniMax home as it is: (Ask|Accept edits) cannot stop edits inside the project, and OpenClaude Desktop's tool switches and instructions don't apply\. Start a new session in OpenClaude Desktop to use them\.$/,
-    (mode) => t("This conversation was started in MiniMax Code’s terminal, so it runs in your own MiniMax home as it is: {mode} can’t stop edits inside the project, and OpenClaude Desktop’s tool switches and instructions don’t apply. Start a new session in OpenClaude Desktop to use them.", { mode: mode === "Ask" ? t("Manual") : t("Accept edits") })],
-  [/^This conversation was started in MiniMax Code's terminal, so it runs in your own MiniMax home as it is: OpenClaude Desktop's tool switches and instructions don't apply\. Start a new session in OpenClaude Desktop to use them\.$/,
-    () => t("This conversation was started in MiniMax Code’s terminal, so it runs in your own MiniMax home as it is: OpenClaude Desktop’s tool switches and instructions don’t apply. Start a new session in OpenClaude Desktop to use them.")],
+  [/^This conversation was started in MiniMax Code's terminal, so it runs in your own MiniMax home as it is: (Ask|Accept edits) cannot stop edits inside the project, and Agentic Studio's tool switches and instructions don't apply\. Start a new session in Agentic Studio to use them\.$/,
+    (mode) => t("This conversation was started in MiniMax Code’s terminal, so it runs in your own MiniMax home as it is: {mode} can’t stop edits inside the project, and Agentic Studio’s tool switches and instructions don’t apply. Start a new session in Agentic Studio to use them.", { mode: mode === "Ask" ? t("Manual") : t("Accept edits") })],
+  [/^This conversation was started in MiniMax Code's terminal, so it runs in your own MiniMax home as it is: Agentic Studio's tool switches and instructions don't apply\. Start a new session in Agentic Studio to use them\.$/,
+    () => t("This conversation was started in MiniMax Code’s terminal, so it runs in your own MiniMax home as it is: Agentic Studio’s tool switches and instructions don’t apply. Start a new session in Agentic Studio to use them.")],
   // Gemini's sign-in hint after the agent's own refusal (agents/gemini.js authHint): the agent's text stays, the hint reads
   // in the UI language.
   [/^([\s\S]*\S)\s+(Gemini CLI is set to use Vertex AI: set GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION \(with Application Default Credentials\), or GOOGLE_API_KEY\.|Gemini CLI has no API key for its selected sign-in method: set GEMINI_API_KEY, sign in with Google, or pick another method with \/auth in Gemini CLI\.)$/,
@@ -86,8 +86,8 @@ const PATTERNS = [
   [/^Off in Qwen’s settings \(tools\.todoWrite\.enabled\)\.$/, () => t("Off in Qwen’s settings (tools.todoWrite.enabled).")],
   [/^Qwen turns this on only with (lsp\.enabled|experimental\.agentTeam) in its settings\.$/, (key) => t("Qwen turns this on only with {key} in its settings.", { key })],
   // MiniMax sessions begun in mcode's terminal (agents/minimax.js): its 2-minute tool timeout.
-  [/^This conversation was started in MiniMax Code's terminal, so MiniMax Code stops waiting for OpenClaude Desktop's own tools \(terminal, preview, Workflow\) after 2 minutes\. Answer their approval cards within that time, or start a new session in OpenClaude Desktop\.$/,
-    () => t("This conversation was started in MiniMax Code’s terminal, so MiniMax Code stops waiting for OpenClaude Desktop’s own tools (terminal, preview, Workflow) after 2 minutes. Answer their approval cards within that time, or start a new session in OpenClaude Desktop.")],
+  [/^This conversation was started in MiniMax Code's terminal, so MiniMax Code stops waiting for Agentic Studio's own tools \(terminal, preview, Workflow\) after 2 minutes\. Answer their approval cards within that time, or start a new session in Agentic Studio\.$/,
+    () => t("This conversation was started in MiniMax Code’s terminal, so MiniMax Code stops waiting for Agentic Studio’s own tools (terminal, preview, Workflow) after 2 minutes. Answer their approval cards within that time, or start a new session in Agentic Studio.")],
   // MiniMax's official plugins need its account sign-in (agents/minimax.js minimaxPluginError), behind the core's name.
   [/^(?:MiniMax Code: )?Sign in with your MiniMax account \(Settings › Account\) to install or change MiniMax’s official plugins\.$/,
     () => t("Sign in with your MiniMax account (Settings › Account) to install or change MiniMax’s official plugins.")],
@@ -103,25 +103,35 @@ const PATTERNS = [
   // Gemini CLI's folder trust (agents/gemini.js GEMINI_UNTRUSTED_FOLDER).
   [/^Gemini CLI ignores this folder’s GEMINI\.md, \.gemini settings, hooks, skills and connectors until you trust the folder\.$/,
     () => t("Gemini CLI ignores this folder’s GEMINI.md, .gemini settings, hooks, skills and connectors until you trust the folder.")],
-  // The untrusted folder keeps OpenClaude Desktop's tools server out too (agents/gemini.js GEMINI_UNTRUSTED_TOOLS /
+  // The untrusted folder keeps Agentic Studio's tools server out too (agents/gemini.js GEMINI_UNTRUSTED_TOOLS /
   // GEMINI_UNTRUSTED_FOLDER_AND_TOOLS).
-  [/^Gemini CLI starts no connectors here, including OpenClaude Desktop’s preview, terminal, Workflow, question and file tools, until you trust the folder\.$/,
-    () => t("Gemini CLI starts no connectors here, including OpenClaude Desktop’s preview, terminal, Workflow, question and file tools, until you trust the folder.")],
-  [/^Gemini CLI ignores this folder’s GEMINI\.md, \.gemini settings, hooks and skills, and starts no connectors \(OpenClaude Desktop’s preview, terminal, Workflow, question and file tools included\), until you trust the folder\.$/,
-    () => t("Gemini CLI ignores this folder’s GEMINI.md, .gemini settings, hooks and skills, and starts no connectors (OpenClaude Desktop’s preview, terminal, Workflow, question and file tools included), until you trust the folder.")],
+  [/^Gemini CLI starts no connectors here, including Agentic Studio’s preview, terminal, Workflow, question and file tools, until you trust the folder\.$/,
+    () => t("Gemini CLI starts no connectors here, including Agentic Studio’s preview, terminal, Workflow, question and file tools, until you trust the folder.")],
+  [/^Gemini CLI ignores this folder’s GEMINI\.md, \.gemini settings, hooks and skills, and starts no connectors \(Agentic Studio’s preview, terminal, Workflow, question and file tools included\), until you trust the folder\.$/,
+    () => t("Gemini CLI ignores this folder’s GEMINI.md, .gemini settings, hooks and skills, and starts no connectors (Agentic Studio’s preview, terminal, Workflow, question and file tools included), until you trust the folder.")],
   // ZCode's project hooks waiting for the ZCode app's review (zcode-bridge catalog.hooksList).
   [/^This project’s hooks are waiting for review\. Open the folder in the ZCode app and trust them there; until then ZCode doesn’t run them\.$/,
     () => t("This project’s hooks are waiting for review. Open the folder in the ZCode app and trust them there; until then ZCode doesn’t run them.")],
   // Gemini CLI's new project hooks in a trusted folder (agents/gemini.js folderNotice), named before it runs them.
   [/^Gemini CLI will run this project’s hooks from \.gemini\/settings\.json: (.+)\. Remove them there if you didn’t add them\.$/,
     (hooks) => t("Gemini CLI will run this project’s hooks from .gemini/settings.json: {hooks}. Remove them there if you didn’t add them.", { hooks })],
-  // Gemini settings that keep OpenClaude Desktop's tools server out (agents/gemini.js geminiAppToolsBlock).
-  [/^Gemini CLI’s (project settings \(\.gemini\/settings\.json\)|system settings|admin settings|settings) don’t allow OpenClaude Desktop’s tools server \(mcp\.allowed, mcp\.excluded or admin MCP settings\), so Gemini can’t use the preview, terminal or Workflow tools in this folder\.$/,
-    (where) => t("Gemini CLI’s {where} don’t allow OpenClaude Desktop’s tools server (mcp.allowed, mcp.excluded or admin MCP settings), so Gemini can’t use the preview, terminal or Workflow tools in this folder.", { where: t(where) })],
+  // Gemini settings that keep Agentic Studio's tools server out (agents/gemini.js geminiAppToolsBlock).
+  [/^Gemini CLI’s (project settings \(\.gemini\/settings\.json\)|system settings|admin settings|settings) don’t allow Agentic Studio’s tools server \(mcp\.allowed, mcp\.excluded or admin MCP settings\), so Gemini can’t use the preview, terminal or Workflow tools in this folder\.$/,
+    (where) => t("Gemini CLI’s {where} don’t allow Agentic Studio’s tools server (mcp.allowed, mcp.excluded or admin MCP settings), so Gemini can’t use the preview, terminal or Workflow tools in this folder.", { where: t(where) })],
   // Qwen Code's connector sign-in hint (agents/qwen.js), for a server it can't sign in to from here.
   [/^Sign in to (.+) in Qwen Code: run \/mcp auth (\S+) in a qwen terminal, then check again\.$/,
     (server) => t("Sign in to {server} in Qwen Code: run /mcp auth {server} in a qwen terminal, then check again.", { server })],
+  // The free tier's wait (harness/packages/opencode-bridge/src/v2.js errorToV1 / httpRateLimit): how long the spent free
+  // quota lasts and the way out (another provider meanwhile). The wait is the only variable part.
+  [/^(.+) — the free-tier rate limit renews in (.+?); it recovers on its own\. You can switch to another provider in Settings › Cores meanwhile\.$/,
+    (base, wait) => `${base} — ${t("the free-tier rate limit renews in {wait}; it recovers on its own. You can switch to another provider in Settings › Cores meanwhile.", { wait })}`],
 ];
+
+/**
+ * The free tier's wait sentence: the provider says how long the spent quota lasts and that another provider can take
+ * over meanwhile. The turn-error card reads the provider's own words for its hint when they are one of these.
+ */
+export const FREE_TIER_WAIT = /rate limit renews in .+?; it recovers on its own\./;
 
 /** The UI-language text for a known bridge sentence, else the text itself. */
 export function localizeBridgeText(text) {

@@ -26,7 +26,7 @@
 // Host mapping. The servers the running core connects (its config's MCP servers) are the host's counterpart of the
 // official CLI-owned servers: they are read through the core and get the official CLI-server treatment (list → [],
 // App-initiated tools/call refused). The built-in visualize server (MA-1, electron/visualize-adapters.cjs) is the
-// counterpart of the official internal server and is served here directly, without the core. OpenClaude Desktop's
+// counterpart of the official internal server and is served here directly, without the core. Agentic Studio's
 // own server (code_desktop: terminal, windows, files…) is never an App server: its tools are refused and only the
 // visualize widget resource is read under its name (G8/G9). Only Codex (native, schema 0.155.1: mcpServerStatus/list
 // with Tool _meta, mcpServer/resource/read) — or a core reporting the "mcpApps" capability — is asked; any other core
@@ -186,7 +186,7 @@ function parseReadReply(reply) {
  * @param {(id: string) => ({id: string, cwd: string} | null)} options.session a known session (main.cjs agentToolSession)
  * @param {() => boolean} [options.visualizeEnabled] the agent-tools "visualize" group (D35, on unless switched off)
  * @param {(serverInfo: any) => boolean} [options.coreSupportsMcpApps] whether the core serves MCP App sources
- * @param {() => string} [options.ownServerName] OpenClaude Desktop's own MCP server name (code_desktop)
+ * @param {() => string} [options.ownServerName] Agentic Studio's own MCP server name (code_desktop)
  * @param {number} [options.deadlineMs] the resource-read deadline (VA)
  * @param {{warn?: Function}} [options.log]
  */
@@ -234,7 +234,7 @@ function createMcpAppsHost({ client, session, visualizeEnabled = () => true, cor
     let servers = [];
     for (const status of statuses.slice(0, MAX_SERVERS)) {
       const name = status?.name;
-      // Not an App server: OpenClaude Desktop's own, the built-in visualize name (the host serves it), duplicates.
+      // Not an App server: Agentic Studio's own, the built-in visualize name (the host serves it), duplicates.
       if (typeof name !== "string" || !name || name.length > MAX_NAME || name === own || isVisualize(name) || names.has(name)) continue;
       const tools = appToolsOf(status.tools);
       if (!tools.length) continue;
@@ -295,7 +295,7 @@ function createMcpAppsHost({ client, session, visualizeEnabled = () => true, cor
     const server = serverId(p.server), uri = p.uri;
     if (!server || typeof uri !== "string" || uri.length > MAX_URI) return readFailed();
     if (isVisualize(server)) return readVisualize(uri);
-    // The visualize widget under the name of OpenClaude Desktop's own server (its show_widget, G8); nothing else of it.
+    // The visualize widget under the name of Agentic Studio's own server (its show_widget, G8); nothing else of it.
     if (server === ownName()) return uri === WIDGET_RESOURCE_URI ? readVisualize(uri) : readFailed();
     if (!uri.startsWith(UI_SCHEME)) return readFailed(); // UA
     const { owner, refusal } = core();
@@ -340,7 +340,7 @@ function createMcpAppsHost({ client, session, visualizeEnabled = () => true, cor
     const server = serverId(p.server);
     if (!server || !tool) return notPermitted(tool);
     if (p.arguments !== undefined && p.arguments !== null && !isRecord(p.arguments)) return notPermitted(tool);
-    // The built-in server's own tools only; OpenClaude Desktop's own tools and the core's servers are refused (official
+    // The built-in server's own tools only; Agentic Studio's own tools and the core's servers are refused (official
     // CLI-owned branch; G9: a widget never reaches the terminal, windows or files tools).
     if (!isVisualize(server) || !visualizeOn() || !visualize.tools.some((definition) => definition.name === tool)) return notPermitted(tool);
     try { return await visualize.handleToolCall(tool, p.arguments ?? {}); } catch (error) { return refusedText(String(error?.message ?? error)); }

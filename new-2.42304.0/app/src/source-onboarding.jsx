@@ -42,7 +42,7 @@ function RequirementsCard({ desktopCall, onContinue, onBack }) {
   ];
   return (
     <div className="sob-agents sob-requirements">
-      <p className="sob-subtitle">{t("OpenClaude Desktop needs a few tools on this Mac. Anything missing can be installed from here.")}</p>
+      <p className="sob-subtitle">{t("Agentic Studio needs a few tools on this Mac. Anything missing can be installed from here.")}</p>
       <div className="sob-agent-list" role="list" aria-label={t("Requirements")}>
         {rows.map((row) => (
           <div key={row.id} role="listitem" className="sob-agent sob-requirement" data-requirement={row.id} data-ready={row.ok || undefined}>
@@ -83,6 +83,7 @@ import { Icon } from "./icons";
 import { SourceSettingsButton } from "./source-settings-button.jsx";
 import { SourceSelect } from "./source-select.jsx";
 import { cleanErrorReason } from "./action-error-model.mjs";
+import { coreSetupState, testConnectionOutcome } from "./core-setup-model.mjs";
 import { useExtensionImport } from "./source-extension-import.jsx";
 import { allCores, registerCores } from "../electron/core-registry.mjs";
 import { SourceBrandLogo } from "./source-brand-logo.jsx";
@@ -334,12 +335,26 @@ function AgentCard({ desktopCall, onChooseDeepSeek, onCoreChosen, onBack, initia
 // "Sign in to <core>": the chosen core's own sign-in (core descriptor `login`), laid out like the original sign-in
 // card: browser sign-ins as primary buttons, a device code, then "or" and an API key. The step ends when the core
 // reports an account (boot.account.account); "Skip for now" leaves it to Settings › Account.
-function SignInCard({ signIn, onSkip, onBack }) {
-  const { core, auth, account, connected, onLogin, onAccountAction, onOpenExternal } = signIn;
+// A core that advertises plain chat (OpenCode) also shows its first-run status: the program Settings › Cores found,
+// the live catalog's free / configured / key-needed counts, and a Test connection action.
+function SignInCard({ signIn, desktopCall, onSkip, onBack }) {
+  const { core, auth, account, connected, onLogin, onAccountAction, onOpenExternal, models = [], error: connectionError = "", onTestConnection } = signIn;
   const login = core?.login ?? {};
   const keys = login.apiKey ?? [];
   const [template, setTemplate] = useState(keys[0]?.template ?? null), [apiKey, setApiKey] = useState("");
   const [working, setWorking] = useState(""), [error, setError] = useState("");
+  const [coreRow, setCoreRow] = useState(undefined), [tested, setTested] = useState(null);
+  const setupCore = core?.implies?.plainChat === true;
+  useEffect(() => {
+    if (!setupCore || typeof desktopCall !== "function") { setCoreRow(null); return undefined; }
+    let live = true;
+    Promise.resolve(desktopCall("cores", { op: "list" })).then(
+      (state) => { if (live) setCoreRow((state?.cores ?? []).find((row) => row.id === core?.id) ?? null); },
+      () => { if (live) setCoreRow(null); },
+    );
+    return () => { live = false; };
+  }, [setupCore, desktopCall, core?.id]);
+  const setup = setupCore ? coreSetupState({ core, coreRow, models, connected, error: connectionError, checking: coreRow === undefined }) : null;
   const phase = auth?.phase || "idle", pending = auth?.login, waiting = phase === "waiting";
   const busy = !!working || (phase !== "idle" && !waiting);
   const run = async (key, fn) => {
@@ -347,14 +362,31 @@ function SignInCard({ signIn, onSkip, onBack }) {
     try { await fn(); } catch (failure) { setError(cleanErrorReason(failure?.message || String(failure))); }
     finally { setWorking(""); }
   };
+  // Reconnect through the app's own path: the same core restart a Settings › Cores reconnect does.
+  const testConnection = () => run("test", async () => {
+    setTested(null);
+    const result = await onTestConnection?.();
+    setTested(testConnectionOutcome({ core, connected: result?.connected === true, error: result?.error ?? connectionError, models: result?.models ?? models }));
+  });
   const chosenKey = keys.find((entry) => entry.template === template) ?? keys[0];
   const shownError = error || (auth?.error ? cleanErrorReason(auth.error) : "");
   return (
     <div className="sob-card sob-signin">
       <div className="sob-signin-head">
         <SourceBrandLogo brand={core?.brand} size={52} />
-        <p className="sob-signin-lead">{t("OpenClaude Desktop runs {name} with your own account. Your sign-in stays on this Mac.", { name: core?.name ?? "" })}</p>
+        <p className="sob-signin-lead">{t("Agentic Studio runs {name} with your own account. Your sign-in stays on this computer.", { name: core?.name ?? "" })}</p>
       </div>
+      {setup && !account && <section className="sob-setup" data-core-setup={setup.state} aria-live="polite">
+        <p className="sob-setup-title">{setup.title}</p>
+        {setup.facts.length > 0 && <dl className="sob-setup-facts">
+          {setup.facts.map((fact) => <div key={fact.label} className="sob-setup-fact">
+            <dt>{t(fact.label)}</dt><dd title={fact.title}>{fact.value}</dd>
+          </div>)}
+        </dl>}
+        {setup.note && <p className="sob-setup-note">{setup.note}</p>}
+        {setup.showTest && typeof onTestConnection === "function" && <SourceSettingsButton size="sm" variant="secondary" busy={working === "test"} disabled={busy && working !== "test"} data-testid="core-test-connection" onClick={testConnection}>{t(setup.testLabel)}</SourceSettingsButton>}
+        {tested && <p className={tested.ok ? "sob-setup-ok" : "sob-error"} role="status">{tested.message}</p>}
+      </section>}
       {account ? <p className="sob-signin-done" role="status">{t("Signed in. Finishing setup…")}</p> : waiting ? (
         <div className="sob-signin-wait" role="status">
           {pending?.userCode ? <>
@@ -476,11 +508,11 @@ export function SourceOnboarding({ desktopCall, onDone, onSkip, onCoreChosen, on
   return (
     // The layer carries the z-index, like the other local modals: popups (SourceSelect) stack above a
     // dialog's parent.
-    <div ref={layer} className="sob-layer"><div ref={shell} className="sob-shell" data-step={step} role="dialog" aria-modal="true" aria-label={t("Set up OpenClaude Desktop")}>
+    <div ref={layer} className="sob-layer"><div ref={shell} className="sob-shell" data-step={step} role="dialog" aria-modal="true" aria-label={t("Set up Agentic Studio")}>
       <div className="sob-drag" aria-hidden="true" />
       {step === "welcome" ? <>
         <SourceSpark size={64} className="sob-spark" />
-        <h1 className="sob-title">OpenClaude <em>Desktop</em></h1>
+        <h1 className="sob-title">Agentic <em>Studio</em></h1>
         <p className="sob-tagline">{t("The open-source Claude Desktop.")}</p>
         <div className="sob-bottom">
           <SourceSettingsButton ref={start} variant="primary" size="lg" className="sob-wide" onClick={() => setStep("setup")}>{t("Get started")}</SourceSettingsButton>
@@ -488,9 +520,9 @@ export function SourceOnboarding({ desktopCall, onDone, onSkip, onCoreChosen, on
         </div>
       </> : step === "signin" && signIn ? <>
         <h1 ref={heading} tabIndex={-1} className="sob-heading">{t("Sign in to {name}", { name: signIn.core?.name ?? "" })}</h1>
-        <SignInCard signIn={signIn} onSkip={onSkip} onBack={() => setStep("agent")} />
+        <SignInCard signIn={signIn} desktopCall={desktopCall} onSkip={onSkip} onBack={() => setStep("agent")} />
       </> : step === "setup" ? <>
-        <h1 ref={heading} tabIndex={-1} className="sob-heading">{t("Check your Mac")}</h1>
+        <h1 ref={heading} tabIndex={-1} className="sob-heading">{t("Check your computer")}</h1>
         <RequirementsCard desktopCall={desktopCall} onContinue={async () => { await onRequirementsMet(); setStep("agent"); }}
           onBack={() => (startAt === "setup" ? onSkip() : setStep("welcome"))} />
       </> : step === "agent" ? <>

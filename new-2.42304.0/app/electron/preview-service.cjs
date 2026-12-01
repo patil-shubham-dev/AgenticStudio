@@ -99,7 +99,7 @@ function quarantine(file) {
   try { if (!fs.lstatSync(file).isFile()) return; } catch { return; }
   execFile("/usr/bin/xattr", ["-p", "com.apple.quarantine", file], { timeout: 5000 }, (missing) => {
     if (!missing) return;
-    execFile("/usr/bin/xattr", ["-w", "com.apple.quarantine", `0081;${Math.floor(Date.now() / 1000).toString(16)};OpenClaude Desktop;`, file], { timeout: 5000 }, () => {});
+    execFile("/usr/bin/xattr", ["-w", "com.apple.quarantine", `0081;${Math.floor(Date.now() / 1000).toString(16)};Agentic Studio;`, file], { timeout: 5000 }, () => {});
   });
 }
 
@@ -169,6 +169,8 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
   // R4e-preview (preview-15): each tab's frame and geometry at the agent's last screenshot (r4e-preview-coordinates.mjs).
   const coordinates = createPreviewCoordinateGuard({ geometry: (entry) => viewportGeometry(entry) });
   const listening = new WeakSet(); // page contents whose debugger events are wired
+  // devtools-mcp (the chrome-devtools MCP server's CDP proxy): debugger message taps and tab-change listeners.
+  const cdpTaps = new Set(), devtoolsListeners = new Set();
   let parking = null;
   const partitionsReady = new Set();
   let selectedStorageMode = previewStorageMode(getStorageMode(), keepCookies());
@@ -210,7 +212,7 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
         event.preventDefault();
         if (owner) {
           owner.download = { file, state: "cancelled", reason: "not-shown", at: Date.now() };
-          push(owner.console, { level: "warn", text: `OpenClaude Desktop didn’t download ${file}: the preview isn’t on screen, so there was nowhere to ask where to save it. Show the Preview pane and try again.`, url: owner.url, line: null, time: Date.now() }, CONSOLE_LIMIT);
+          push(owner.console, { level: "warn", text: `Agentic Studio didn’t download ${file}: the preview isn’t on screen, so there was nowhere to ask where to save it. Show the Preview pane and try again.`, url: owner.url, line: null, time: Date.now() }, CONSOLE_LIMIT);
           notify(owner);
         }
         return;
@@ -235,7 +237,7 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
     // host the user hasn't allowed in this session, so a page can't carry the workspace out where the agent's own
     // sandbox couldn't (its top-level navigations and popups are held the same way: holdOutside).
     ses.webRequest.onBeforeRequest({ urls: ["file://*/*", "http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] }, (details, callback) => {
-      const owner = allPreviews().find((preview) => preview.view && !preview.view.webContents.isDestroyed() && preview.view.webContents.id === details.webContentsId);
+      const owner = allPreviews().find((preview) => alive(preview) && preview.view.webContents.id === details.webContentsId);
       if (/^file:/i.test(details.url)) {
         let file = "";
         file = launch.fileUrlPath(details.url) || ""; // C:\… on Windows (the URL's pathname is /C:/…)
@@ -285,7 +287,12 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
     if (!active) previews.set(sessionId, entry);
     return entry;
   }
-  const alive = (entry) => entry?.view && !entry.view.webContents.isDestroyed();
+  // A view's webContents disappears when Electron tears the view down; reading isDestroyed() on it
+  // used to throw from the debounced notify timer and take the whole main process down.
+  const alive = (entry) => {
+    const contents = entry?.view?.webContents;
+    return !!contents && typeof contents.isDestroyed === "function" && !contents.isDestroyed();
+  };
   // The pane showing the page right now (2.2553.1 claimantId): hidden, covered or gone, it holds nothing.
   const holder = (entry) => {
     const host = entry.host;
@@ -444,7 +451,7 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
     let host = null;
     try { const parsed = new URL(url); host = /^(https?|wss?):$/.test(parsed.protocol) && !launch.isLocalHost(parsed.hostname) ? parsed.host : null; } catch { return false; }
     if (!host || siteAllowed(entry, host, url)) return false;
-    push(entry.console, { level: "warn", text: `OpenClaude Desktop blocked a request to ${host}: a local file page the agent drives reaches only localhost and sites allowed in this session.`, url: page, line: null, time: Date.now() }, CONSOLE_LIMIT);
+    push(entry.console, { level: "warn", text: `Agentic Studio blocked a request to ${host}: a local file page the agent drives reaches only localhost and sites allowed in this session.`, url: page, line: null, time: Date.now() }, CONSOLE_LIMIT);
     return true;
   }
   /**
@@ -583,8 +590,12 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
     if (listening.has(contents)) { for (const domain of ["Runtime.enable", "Log.enable", "Network.enable", "Page.enable"]) contents.debugger.sendCommand(domain).catch(() => {}); applyEmulation(entry).catch(() => {}); return; }
     listening.add(contents);
     contents.debugger.on("detach", () => { if (entry.view?.webContents === contents) entry.debugger = false; });
-    contents.debugger.on("message", (_event, method, params) => {
+    contents.debugger.on("message", (_event, method, params, sessionId) => {
       if (entry.view?.webContents !== contents) return;
+      // devtools-mcp/cdp-proxy.cjs: every message is fanned out to it; a message of another CDP session on this debugger
+      // (the proxy's page sessions and their iframes / workers) is never the preview's own console or network.
+      for (const tap of cdpTaps) { try { tap(contents, method, params, sessionId); } catch (error) { logger.warn?.(`preview: devtools tap: ${error.message}`); } }
+      if (sessionId) return;
       if (method === 'Overlay.inspectNodeRequested') {
         if (params.backendNodeId) entry.elementInspector?.inspectModeCallback?.(params.backendNodeId);
         return;
@@ -605,7 +616,7 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
         if (type === "alert" || type === "confirm" || type === "prompt") {
           const message = String(params.message ?? "").slice(0, 200);
           const returned = { confirm: "confirm() returned false to the page", prompt: "prompt() returned null to the page" }[type] ?? "the call returned immediately";
-          push(entry.console, { level: "warn", text: `[OpenClaude Desktop preview] Page dialog suppressed (${type}): ${JSON.stringify(message)} — native JavaScript dialogs are disabled in this browser; ${returned}.`,
+          push(entry.console, { level: "warn", text: `[Agentic Studio preview] Page dialog suppressed (${type}): ${JSON.stringify(message)} — native JavaScript dialogs are disabled in this browser; ${returned}.`,
             url: String(params.url || "").slice(0, 2000), line: null, time: Date.now() }, CONSOLE_LIMIT);
           entry.dialog = { type, message, returned, at: Date.now() };
         }
@@ -873,9 +884,9 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       error: entry.error,
       // A reaped page still counts: showing the pane reopens it.
       hasPage: (!!contents || entry.reclaimed) && !!entry.url && entry.url !== "about:blank",
-      canGoBack: !!contents && contents.navigationHistory.canGoBack(),
-      canGoForward: !!contents && contents.navigationHistory.canGoForward(),
-      devtools: !!contents && contents.isDevToolsOpened(),
+      canGoBack: typeof contents?.navigationHistory?.canGoBack === "function" ? contents.navigationHistory.canGoBack() : false,
+      canGoForward: typeof contents?.navigationHistory?.canGoForward === "function" ? contents.navigationHistory.canGoForward() : false,
+      devtools: typeof contents?.isDevToolsOpened === "function" ? contents.isDevToolsOpened() : false,
       viewport: { ...entry.viewport },
       // The pane that shows the page now, or null when nobody does (any pane that shows it takes it).
       hostId: holder(entry)?.instanceId ?? null,
@@ -893,11 +904,14 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
     };
   }
   function notify(entry, now = false) {
+    for (const listener of devtoolsListeners) { try { listener(); } catch { /* the proxy's own */ } }
     entry = previews.get(entry.id) ?? entry;
     clearTimeout(entry.notifyTimer);
     const send = () => {
       entry.notifyTimer = null;
-      const state = snapshot(entry);
+      let state;
+      // A timer must not throw: a half-torn-down page would otherwise crash the main process.
+      try { state = snapshot(entry); } catch (error) { logger.warn?.(`preview: couldn’t report ${entry.id}: ${error.message}`); return; }
       for (const sender of [...entry.subscribers]) {
         if (sender.isDestroyed()) { entry.subscribers.delete(sender); continue; }
         sender.send("desktop:event", { kind: "preview", sessionId: entry.id, state });
@@ -1949,7 +1963,48 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       default: throw new Error("Unknown operation.");
     }
   }
-  return { call, forSession, snapshot: (id) => snapshot(preview(id)), dispose, launchInfo, windowClosed, closeWatchersUnder, releaseFolder, _launchWatchers: launchWatchers, PARTITION, EPHEMERAL_PARTITION, _previews: previews, _servers: servers };
+  // The host side of devtools-mcp/cdp-proxy.cjs (chrome-devtools MCP): the live preview tabs, keyed by tab id, and what a
+  // devtools client may do to them — the same navigation rules as the preview's own tools, tab switches without focus.
+  const devtoolsEntry = (key) => {
+    const entry = allPreviews().find((tab) => tab.tabId === key && tab.group.tabs.get(tab.tabId) === tab);
+    if (!entry) throw new Error("The preview tab was closed.");
+    return entry;
+  };
+  const devtools = {
+    targets: () => allPreviews().filter((entry) => alive(entry) && entry.group.tabs.get(entry.tabId) === entry)
+      .map((entry) => ({ key: entry.tabId, sessionId: entry.id, contents: entry.view.webContents, active: previews.get(entry.id) === entry })),
+    onChange(listener) { devtoolsListeners.add(listener); return () => devtoolsListeners.delete(listener); },
+    onMessage(tap) { cdpTaps.add(tap); return () => cdpTaps.delete(tap); },
+    // An outside site opens only where this tab may already use it (an Allow once, or Settings › Allowed sites); the
+    // preview's navigate tool is the one that asks.
+    checkNavigation(key, url) {
+      const entry = devtoolsEntry(key);
+      const allowed = launch.navigationAllowed(url, entry.cwd);
+      if (!allowed.ok) throw new Error(allowed.reason);
+      const host = outsideHost(allowed.url);
+      if (host && !siteAllowed(entry, host, allowed.url)) throw new Error(`${host} isn’t allowed in this preview tab yet. Open it with the preview’s navigate tool first (it asks the user), then debug it here.`);
+      return allowed.url;
+    },
+    activate(key) { const entry = devtoolsEntry(key); activateTab(entry.id, entry.tabId); },
+    async close(key) { const entry = devtoolsEntry(key); await closeTab(entry.id, entry.tabId, { decision: "keep" }); },
+    // A new tab in the session of the tab the client used last, else of the newest page shown.
+    async create(url, nearKey) {
+      let sessionId = null;
+      try { sessionId = nearKey ? devtoolsEntry(nearKey).id : null; } catch { sessionId = null; }
+      sessionId ??= devtools.targets().at(-1)?.sessionId ?? null;
+      if (!sessionId) throw new Error("No preview is open. Open one with preview_start or navigate first.");
+      const sample = preview(sessionId);
+      const allowed = launch.navigationAllowed(url, sample.cwd);
+      if (!allowed.ok) throw new Error(allowed.reason);
+      const host = outsideHost(allowed.url);
+      if (host && !savedAllows(allowed.url)) throw new Error(`${host} isn’t allowed in the preview yet. Open it with the preview’s navigate tool first (it asks the user).`);
+      const state = newTab(sessionId), entry = tabEntry(sessionId, state.activeTabId);
+      navigate(sessionId, allowed.url, { tabId: entry.tabId }).catch((error) => logger.warn?.(`preview: devtools new tab: ${error.message}`));
+      return entry.tabId;
+    },
+  };
+
+  return { call, forSession, snapshot: (id) => snapshot(preview(id)), dispose, launchInfo, windowClosed, closeWatchersUnder, releaseFolder, devtools, _launchWatchers: launchWatchers, PARTITION, EPHEMERAL_PARTITION, _previews: previews, _servers: servers };
 }
 
 module.exports = { createPreviewService, previewShortcut, PARTITION, EPHEMERAL_PARTITION, PRESETS, REAP_HIDDEN_MS, RECLAIMED_NOTE };

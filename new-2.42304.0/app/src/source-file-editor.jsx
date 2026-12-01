@@ -13,6 +13,7 @@ import { EditorState, EditorView, Compartment, Decoration, keymap, drawSelection
 import { loadEditorLanguage, cachedEditorLanguage } from './generated/code-editor-current/wrapper.mjs';
 import { rememberEditorView, restoreEditorView, restoredHistory, restoredFolds, baseLanguageBehavior, detectedIndentation, resetIndentation, editorKeymap, codeFolding, bracketIndentation, bracketJump, autoCloseBrackets, tabIndentation, columnSelection, indentGuides, externalEditorChange, externalEditorUpdate, updateEditorTransactions } from './generated/code-editor-current/wrapper.mjs';
 import { unfoldEditorRange } from './file-editor-folds.mjs';
+import { createFindReveal, runFindReveal, settleEditorParse } from './file-editor-find.mjs';
 import { useSettledHighlight } from './use-settled-highlight.mjs';
 import { tokenLines, fileHighlightLanguage, fileViewerTooSlow } from './file-preview-model.mjs';
 import { tokenCSS } from './highlight-model.mjs';
@@ -21,6 +22,9 @@ import { useCodeThemes } from './code-theme-store.mjs';
 import themeColors from './generated/code-theme-colors.json';
 import { t } from '../electron/i18n/index.mjs';
 
+// cbd02b8f2 Wa (qi's readOnly compartment): `e ? [L.readOnly.of(!0), O({ cursorBlinkRate: 0 })] : L.readOnly.of(!1)`, O = drawSelection;
+// a store with readOnly (source-file-viewer.jsx readOnlyFileEditor) is a local session's file it cannot write (cd2efac6e Lu).
+const readOnlyMode = on => on ? [EditorState.readOnly.of(true), drawSelection({ cursorBlinkRate: 0 })] : drawSelection();
 // The current source theme uses the user's code-theme palette, including active indent guides.
 const viewOptions = (settings, hintId) => [
   settings.wordWrap ? EditorView.lineWrapping : [], EditorState.tabSize.of(settings.tabSize),
@@ -41,7 +45,8 @@ export function SourceFileEditor({ editor, settings, line, endLine, scrollNonce,
   const actions = useRef(null);
   actions.current = { onGoToLine, onAttachFile, onAttachSelection, onDownload, onSaveComment, onDeleteComment };
   const state = useSyncExternalStore(editor.subscribe, editor.getSnapshot, editor.getSnapshot);
-  const host = useRef(null), view = useRef(null);
+  const host = useRef(null), view = useRef(null), findReveal = useRef(null);
+  if (!findReveal.current) findReveal.current = createFindReveal(find);
   const themes = useCodeThemes();
   const [mode,setMode] = useState(() => typeof document !== 'undefined' && document.documentElement.dataset.mode === 'dark' ? 'dark' : 'light');
   const theme = useMemo(() => editorTheme(themeColors[themes[mode]].editor), [themes,mode]);
@@ -70,7 +75,7 @@ export function SourceFileEditor({ editor, settings, line, endLine, scrollNonce,
     selectionController.current=selections;
     const restored = restoreEditorView(editor.key, state.text);
     const cm = new EditorView({ dispatchTransactions: updateEditorTransactions, scrollTo: restored?.scroll, parent: host.current, state: EditorState.create({ doc: state.text, selection: restored?.selection, extensions: [
-      paint.current.of(theme), undoHistory.current.of([restoredHistory(restored), history()]), restoredFolds(true, restored?.folds), selectableLineNumbers(), drawSelection(), editorClipboardExtension,
+      paint.current.of(theme), undoHistory.current.of([restoredHistory(restored), history()]), restoredFolds(true, restored?.folds), selectableLineNumbers(), readOnlyMode(editor.readOnly === true), editorClipboardExtension,
       selections.extension, commentRangeHighlight, rangeHighlightTheme(), findMatchTheme,
       commentWidgets((event,value)=>setCards(current=>event==='mount'?[...current,value]:current.filter(item=>item!==value))),
       baseLanguageBehavior, detectedIndentation(true, editor.path), bracketIndentation(true), bracketJump(true), autoCloseBrackets(true), columnSelection(true),
@@ -82,15 +87,19 @@ export function SourceFileEditor({ editor, settings, line, endLine, scrollNonce,
       lineBreaks.current.of(EditorState.lineSeparator.of(state.text.includes('\r\n') ? '\r\n' : '\n')),
       EditorView.contentAttributes.of({ 'aria-label': t('File editor'), spellcheck: 'false' }),
       keymap.of([{ key: 'Ctrl-g', run: () => actions.current.onGoToLine?.() === true },
-        { key: 'Mod-s', run: () => { void editor.save(); return true; } }, ...editorKeymap, ...historyKeymap]),
+        { key: 'Mod-s', run: cm => { if (cm.state.readOnly) return false; void editor.save(); return true; } }, ...editorKeymap, ...historyKeymap]),
       options.current.of(viewOptions(settings, hintId)), marks.current.of([]), search.current.of([]),
       EditorView.domEventHandlers({ blur: () => { void editor.flushAutoSave(); } }),
       EditorView.updateListener.of(update => { if (update.docChanged) editor.change(update.state.sliceDoc()); }),
     ] }) });
     view.current = cm;
+    // A new view starts like a fresh Jo mount: Nr=t(x?.query) and the Pr effect runs once.
+    findReveal.current = createFindReveal(find);
     cm.dispatch({effects:setCommentSlots.of(commentEnabled?comments.getSnapshot().entries.map(entry=>({id:entry.id,line:entry.end})):[])});
+    // Official Jo's [Zt] effect: the grammar compartment is seeded on mount, then the parse near the viewport settles.
+    settleEditorParse(cm);
     void loadEditorLanguage(editor.path).then(language => {
-      if (view.current === cm && language) cm.dispatch({ effects: grammar.current.reconfigure(language) });
+      if (view.current === cm && language) { cm.dispatch({ effects: grammar.current.reconfigure(language) }); settleEditorParse(cm); }
     });
     if (apiRef) apiRef.current = { caret: () => editorCaret(cm.state), focus: () => cm.focus(), go: (line, column) => goToEditorLocation(cm, line, column) };
     const document = host.current.ownerDocument;
@@ -147,9 +156,11 @@ export function SourceFileEditor({ editor, settings, line, endLine, scrollNonce,
     const jump = !find && Number.isInteger(line) && line > 0 ? Math.min(line, cm.state.doc.lines) : null;
     if (jump) for (let n = jump; n <= Math.min(endLine || jump, cm.state.doc.lines); n++) ranges.push(Decoration.line({ class: 'cm-epitaxyJumpRange' }).range(cm.state.doc.line(n).from));
     const effects = [search.current.reconfigure(EditorView.decorations.of(Decoration.set(ranges, true)))];
-    const target = active ? cm.state.doc.line(Math.min(active.line, cm.state.doc.lines)).from + active.start : jump ? cm.state.doc.line(jump).from : null;
-    if (target !== null) effects.push(...unfoldEditorRange(cm.state, target), EditorView.scrollIntoView(Math.min(target, cm.state.doc.length), { y: 'center' }));
+    if (jump) { const target = cm.state.doc.line(jump).from; effects.push(...unfoldEditorRange(cm.state, target), EditorView.scrollIntoView(target, { y: 'center' })); }
     cm.dispatch({ effects });
+    // 3.6556.2 cbd02b8f2 Jo Pr, deps Rr=[query,options,activeLine,scrollNonce]: `t&&J!==void 0&&(fo(e,t),t.query===Nr.current&&uo(e)),Nr.current=t?.query`.
+    // fo centers the active hit and puts the caret on it; uo settles the parse only for another hit of the same query.
+    runFindReveal(cm, find, findReveal.current);
   }, [find, line, endLine, scrollNonce, normalized]);
   const openMenu = event => {
     const cm = view.current;
@@ -171,7 +182,7 @@ export function SourceFileEditor({ editor, settings, line, endLine, scrollNonce,
       onBlur={event => { setShowTabHint(false); if (!event.currentTarget.contains(event.relatedTarget)) pointerUsed.current = false; }}>
     <div ref={host} dir="ltr" className="sfv-editor" data-file-viewer="" data-word-wrap={settings.wordWrap} data-show-whitespace={settings.showWhitespace || undefined} data-scroll-past-end={settings.scrollPastEnd || undefined}
       onContextMenu={openMenu} onKeyDown={event => { if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) openMenu(event); }} />
-    {settings.tabIndents && <span id={hintId} className={showTabHint ? "sfv-editor-tab-hint" : "sr-only"}>{t(typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
+    {settings.tabIndents && <span id={hintId} data-shown={showTabHint} className={showTabHint ? "sfv-editor-tab-hint" : "sr-only"}>{t(typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
       ? 'Tab inserts indentation. To move the focus with Tab, press Shift+Option+M first.'
       : 'Tab inserts indentation. To move the focus with Tab, press Control+M first.')}</span>}
     {commentEnabled&&hover&&<button type="button" className="sfv-gutter-comment" aria-label={t('Comment on line {line}',{line:hover.line})} style={{top:hover.top+(hover.rowHeight-16)/2}} onMouseDown={event=>event.preventDefault()} onClick={()=>{const cm=view.current;if(!cm)return;const line=cm.state.doc.line(Math.min(hover.line,cm.state.doc.lines));comments.create(line.number,line.number,line.text);if(cm.state.selection.ranges.some(range=>!range.empty))cm.dispatch({selection:{anchor:line.from}});}}><Icon name="Add" size={12} weight="strong"/></button>}

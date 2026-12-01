@@ -143,6 +143,6 @@ test('the native loader: unloadable or non-macOS → native_unavailable; error e
   const refusing = createNative({ platform: 'darwin', load: () => ({ call: async (method, json) => JSON.stringify(JSON.parse(json).bundleId ? { ok: false, error: { code: 'window_not_found', message: 'gone' } } : { ok: true, result: { method } }) }) });
   assert.deepEqual(await refusing.call('probe'), { method: 'probe' });
   await assert.rejects(() => refusing.call('captureWindow', { bundleId: 'com.apple.finder' }), (error) => error.code === 'window_not_found');
-  assert.match(createNative().file, /native\/computer-use\/build\/computer_use\.node$/);
+  assert.match(createNative().file, /native[\\/]computer-use[\\/]build(?:[\\/]win32-x64)?[\\/]computer_use\.node$/);
   assert.match(createNative({ file: undefined }).file, /computer_use\.node$/);
 });

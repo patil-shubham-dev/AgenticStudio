@@ -19,6 +19,7 @@ import { CdsContextMenu } from './generated/view-tabs/shared-frame-BfjMqbuN.js';
 import { create } from './generated/sidebar-sections/zustand.mjs';
 import { sectionsStoreActions, selectCodeSidebar, customGroupKeyPrefix } from './generated/sidebar-sections/sections-model.mjs';
 import { sidebarSectionsStoreSlice } from '../electron/sidebar-sections-store.mjs';
+import { readSideChatRows, subscribeSideChatRows, writeSideChatRows as writeStoredSideChatRows } from './side-chat-rows-preference.mjs';
 
 // ---------------------------------------------------------------- react-intl (vendor-intl q / Gt)
 // useIntl / FormattedMessage over the local catalog (English message looked up in zh-CN by t()).
@@ -114,6 +115,15 @@ const keptWhileEmpty = () => useSidebarSectionsStore.getState().groupsKeptWhileE
 export function useSectionsKeptWhileEmpty() {
   return useSyncExternalStore(useSidebarSectionsStore.subscribe, keptWhileEmpty, keptWhileEmpty);
 }
+
+// ---------------------------------------------------------------- shared-11 lf / uf: Show › Side chats (E81)
+// The flag itself is the official fallback key ("code-session-list:side-chats-v1") because this tree's 2.42304.0
+// sections slice has no show.sideChats; the shape stays the upstream host boundary (useSideChatRowsShown /
+// writeSideChatRows), so callers port unchanged.
+export function useSideChatRowsShown() {
+  return useSyncExternalStore(subscribeSideChatRows, readSideChatRows, readSideChatRows);
+}
+export const writeSideChatRows = writeStoredSideChatRows;
 
 // ---------------------------------------------------------------- gates (GrowthBook / account), D10
 // shared-16 Pp (exported `et`): `{overlayEnabled: e || t, environments: e}` with e = the presets gate. D10: on.

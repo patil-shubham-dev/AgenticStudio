@@ -1,6 +1,6 @@
 <div align="center">
 
-# OpenClaude Desktop
+# Agentic Studio
 
 ### 1:1 复刻 Claude Desktop 的开源版，跑你自己选的 AI
 
@@ -15,7 +15,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="new-2.42304.0/docs/images/session-dark.png">
-  <img src="new-2.42304.0/docs/images/session.png" alt="OpenClaude Desktop" width="100%">
+  <img src="new-2.42304.0/docs/images/session.png" alt="Agentic Studio" width="100%">
 </picture>
 
 </div>
@@ -85,7 +85,7 @@ cd ../app && npm install
 npm run package
 ```
 
-打包好的应用在 `OpenClaudeDesktop/new-2.42304.0/releases/OpenClaude Desktop-darwin-arm64/`，拖进「应用程序」即可。不打包直接试用：在 `app/` 里运行 `npm run build && npm start`。
+打包好的应用在 `OpenClaudeDesktop/new-2.42304.0/releases/Agentic Studio-darwin-arm64/`，拖进「应用程序」即可。不打包直接试用：在 `app/` 里运行 `npm run build && npm start`。
 
 > 打包需要 `reference/` 里的界面资源（字体、图标），不在本仓库中。国内网络可先运行 `npm config set registry https://registry.npmmirror.com` 加快 `npm install`。
 
@@ -95,7 +95,7 @@ npm run package
 
 - **内核一直连不上**：多半是 Node.js 低于 22.19。运行 `node -v` 检查，再 `brew upgrade node`。
 - **要花多少钱？** 应用免费，按用量向服务商付费（设置 › 用量）。
-- **数据存在哪？** 都在你的 Mac 上：`~/Library/Application Support/OpenClaude Desktop/`，DeepSeek 的对话在 `~/.dsh/`。只有对话内容会发给你选的服务商。
+- **数据存在哪？** 都在你的 Mac 上：`~/Library/Application Support/OpenClaude Desktop/`（文件夹保留改名前的名字），DeepSeek 的对话在 `~/.dsh/`。只有对话内容会发给你选的服务商。
 
 ## 参与开发
 
@@ -105,4 +105,4 @@ npm run package
 
 [MIT](LICENSE)。
 
-> **声明**：OpenClaude Desktop 是非官方社区项目，与 Anthropic 无关联，也未获其认可。“Claude” 是 Anthropic 的商标，这里仅用于描述界面风格。
+> **声明**：Agentic Studio 是非官方社区项目，与 Anthropic 无关联，也未获其认可。“Claude” 是 Anthropic 的商标，这里仅用于描述界面风格。

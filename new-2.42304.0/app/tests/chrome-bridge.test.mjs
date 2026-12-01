@@ -15,7 +15,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { encode, FrameReader, EXTENSION_ID, HOST_NAME } = require('../electron/browser/protocol.cjs');
 const { ChromeBridgeClient, listSockets } = require('../electron/browser/bridge-client.cjs');
-const { installNativeHost } = require('../electron/browser/install.cjs');
+const { installNativeHost, OFFICIAL_EXTENSION_IDS } = require('../electron/browser/install.cjs');
 const HOST = fileURLToPath(new URL('../electron/browser/native-host.cjs', import.meta.url));
 const EXT_MANIFEST = fileURLToPath(new URL('../../claude-ext/manifest.json', import.meta.url));
 
@@ -44,13 +44,25 @@ test('the manifest key gives the fixed extension ID', () => {
 test('the host manifest names an absolute launcher and only the bridge extension', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocb-install-'));
   try {
-    const { manifest, launcherPath } = installNativeHost({ manifestDir: path.join(dir, 'hosts'), launcherPath: path.join(dir, 'host.sh'), runtime: process.execPath, socketDir: path.join(dir, 's') });
+    // platform: linux keeps this test off the Windows registry and exercises the shell launcher on every host.
+    const { manifest, launcherPath } = installNativeHost({ platform: 'linux', manifestDir: path.join(dir, 'hosts'), launcherPath: path.join(dir, 'host.sh'), runtime: process.execPath, socketDir: path.join(dir, 's') });
     assert.equal(manifest.name, HOST_NAME);
     assert.ok(path.isAbsolute(manifest.path));
     assert.deepEqual(manifest.allowed_origins, [`chrome-extension://${EXTENSION_ID}/`]);
-    assert.equal(fs.statSync(launcherPath).mode & 0o111, 0o111);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(launcherPath).mode & 0o111, 0o111);
     assert.match(fs.readFileSync(launcherPath, 'utf8'), /exec '.+' '.+native-host\.cjs' "\$@"/);
-    assert.throws(() => installNativeHost({ manifestDir: 'relative', launcherPath: path.join(dir, 'x.sh') }), /absolute/);
+    assert.throws(() => installNativeHost({ platform: 'linux', manifestDir: 'relative', launcherPath: path.join(dir, 'x.sh') }), /absolute/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the installer can add an explicit Claude browser-extension host alias', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocb-alias-'));
+  try {
+    const { manifests } = installNativeHost({ platform: 'linux', manifestDir: path.join(dir, 'hosts'), launcherPath: path.join(dir, 'host.sh'), runtime: process.execPath,
+      hostNames: [HOST_NAME, 'com.anthropic.claude_browser_extension'], officialExtensionIds: OFFICIAL_EXTENSION_IDS });
+    assert.deepEqual(manifests.map((manifest) => manifest.name), [HOST_NAME, 'com.anthropic.claude_browser_extension']);
+    assert.ok(fs.existsSync(path.join(dir, 'hosts', 'com.anthropic.claude_browser_extension.json')));
+    assert.deepEqual(manifests[1].allowed_origins, OFFICIAL_EXTENSION_IDS.map((id) => `chrome-extension://${id}/`));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -64,7 +76,7 @@ test('the host routes execute_tool to the extension and the answer back to the a
   try {
     const socket = await until(() => listSockets(dir)[0]);
     assert.equal(socket.pid, host.pid);
-    assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
     host.stdin.write(encode({ method: 'notification', params: { type: 'hello', extensionId: EXTENSION_ID, version: '0.1.0' }, tool_use_id: null }));
     const [a, b] = [await ChromeBridgeClient.connect({ dir }), await ChromeBridgeClient.connect({ dir })];
     clients.push(a, b);

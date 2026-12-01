@@ -5,7 +5,7 @@
 // generated/code-current/nested-session-parent-tabs.mjs and sessions-page-model.mjs; this module only projects the local
 // records onto them.
 import {sessionArchived,sessionParentId} from './sidebar-model.js';
-import {sideSessionNesting,btwChildrenInParentTabs} from './generated/code-current/nested-session-parent-tabs.mjs';
+import {sideSessionsSupported,btwChildrenInParentTabs} from './generated/code-current/nested-session-parent-tabs.mjs';
 import {isListedSession} from './generated/code-current/sessions-page-model.mjs';
 
 const NONE = new Set();
@@ -13,11 +13,24 @@ const NONE = new Set();
 // Host appFeatures for shared-11 Nu (Ou: sideSessions; then btwChildSessions). The local sidebar always nests side
 // sessions and forks under their parent (sessionParentId), so sideSessions is supported; btwChildSessions is the
 // connected core's capability (electron/main.cjs coreInfo: supportsBtwChildren, a Codex core).
-export function hostSideSessionFeatures(core) {
+//
+// E81 (upstream 3.6556.2 Ff): the same snapshot also carries sideChatRowsShown (Show › Side chats, the caller's
+// `rowsShown`) and sideChatTabStripForRows, the strip's own derivation `btwChildSessions || fallback`. The fallback
+// flag ("code-session-list:side-chat-tab-strip") is off in this host (E16), so the strip shows exactly for the
+// capability the /btw tab strip is shown by. With it on and the rows not shown, a live /btw child is only in its
+// parent's strip (nested_less_side_chats); showing the rows puts it in the list too (nested).
+const SIDE_CHAT_TAB_STRIP_FALLBACK = false;
+export function hostSideSessionFeatures(core, rowsShown = false) {
   const btw = core && typeof core === 'object' && core.capabilities?.btwChildSessions === true;
-  return {appFeatures: {sideSessions: {status: 'supported'}, btwChildSessions: {status: btw ? 'supported' : 'unsupported'}}};
+  return {appFeatures: {sideSessions: {status: 'supported'}, btwChildSessions: {status: btw ? 'supported' : 'unsupported'}},
+    sideChatRowsShown: rowsShown === true, sideChatTabStripForRows: btw || SIDE_CHAT_TAB_STRIP_FALLBACK};
 }
-export const hostSideSessionNesting = core => sideSessionNesting(hostSideSessionFeatures(core));
+// Uf: flat without sideSessions; nested_less_side_chats while the strip holds the child and Show › Side chats is off.
+function sideChatNesting(features) {
+  if (!sideSessionsSupported(features)) return 'flat';
+  return features.sideChatTabStripForRows && !features.sideChatRowsShown ? 'nested_less_side_chats' : 'nested';
+}
+export const hostSideSessionNesting = (core, rowsShown = false) => sideChatNesting(hostSideSessionFeatures(core, rowsShown));
 
 // The desktop session fields su reads (shared-11 Pl): spawnedFrom and lineageDetached are the local session metadata
 // (electron/btw-sessions.cjs create writes {sessionId, sideSession, userFork, btw}), isArchived the local archive flag.
@@ -41,8 +54,9 @@ export function sideSessionParents(sessions = [], metadata = {}) {
 }
 
 // _g `o = su(r ? e : J, i)`: every session's in-tabs state once the nesting is nested_less_side_chats, else none.
-export function parentTabChildIds(sessions = [], metadata = {}, core) {
-  if (hostSideSessionNesting(core) !== 'nested_less_side_chats') return NONE;
+// `rowsShown` is Show › Side chats (hostSideSessionFeatures): with the rows shown the child is listed too.
+export function parentTabChildIds(sessions = [], metadata = {}, core, rowsShown = false) {
+  if (sideChatNesting(hostSideSessionFeatures(core, rowsShown)) !== 'nested_less_side_chats') return NONE;
   const list = sessions.filter(session => session?.id);
   const ids = btwChildrenInParentTabs(list.map(session => sideSessionRecord(session, metadata)), sideSessionParents(list, metadata));
   return ids.size ? ids : NONE;
@@ -57,8 +71,8 @@ export function listedSessionFields(session, metadata = {}, inParentTabs = NONE)
 
 // shared-21 cH `!Gb(e)`: the sessions the Code sidebar lists rows for. Entries without an id are left for the list
 // builders to drop as before; the same array comes back when nothing is excluded.
-export function listedSidebarSessions(sessions = [], metadata = {}, core) {
-  const inParentTabs = parentTabChildIds(sessions, metadata, core);
+export function listedSidebarSessions(sessions = [], metadata = {}, core, rowsShown = false) {
+  const inParentTabs = parentTabChildIds(sessions, metadata, core, rowsShown);
   const listed = sessions.filter(session => !session?.id || isListedSession(listedSessionFields(session, metadata, inParentTabs)));
   return listed.length === sessions.length ? sessions : listed;
 }

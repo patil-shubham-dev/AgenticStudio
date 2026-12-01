@@ -62,7 +62,7 @@ function sideToolActivity(item) {
  * @param {{getClient: () => any, emit: (event: object) => void, settings?: () => {model?: string|null, effort?: string|null, serviceTier?: string|null},
  *   decorateFork?: (params: object, parentId: string, owner: any) => object, customPrompt?: () => boolean}} options
  *   customPrompt: the user's global instructions are the whole prompt; add no side-chat or recovery instructions
- *   decorateFork: the thread/fork params as the app sends them (main.cjs: OpenClaude Desktop's own tools act for the parent
+ *   decorateFork: the thread/fork params as the app sends them (main.cjs: Agentic Studio's own tools act for the parent
  *   session, its read-only ones only, with that session's own credential).
  */
 function createNativeSideChat({ getClient, emit, settings = () => ({}), decorateFork = (params) => params, customPrompt = () => false }) {
@@ -118,7 +118,7 @@ function createNativeSideChat({ getClient, emit, settings = () => ({}), decorate
       ...(typeof serviceTier === "string" && serviceTier ? { serviceTier } : {}),
       ...(typeof effort === "string" && effort ? { config: { model_reasoning_effort: effort } } : {}),
     };
-    try { params = decorateFork(params, parentId, owner) ?? params; } catch { /* undecorated: OpenClaude Desktop's tools refuse */ }
+    try { params = decorateFork(params, parentId, owner) ?? params; } catch { /* undecorated: Agentic Studio's tools refuse */ }
     const response = await owner.request("thread/fork", params).finally(() => { const left = (forking.get(parentId) ?? 1) - 1; if (left > 0) forking.set(parentId, left); else forking.delete(parentId); });
     const forkId = response?.thread?.id;
     if (typeof forkId !== "string" || !forkId) throw new Error(i18n.t("The side conversation couldn’t start."));

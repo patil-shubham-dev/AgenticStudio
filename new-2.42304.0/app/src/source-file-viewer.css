@@ -245,6 +245,9 @@
 .sfv-editor { flex: 1; min-height: 0; height: 100%; overflow: hidden; font: var(--cds-font-size-code) / var(--cds-leading-code) var(--cds-font-mono); background: light-dark(var(--code-theme-light-bg, transparent), var(--code-theme-dark-bg, transparent)); color: light-dark(var(--code-theme-light-fg, var(--cds-text-primary)), var(--code-theme-dark-fg, var(--cds-text-primary))); }
 .sfv-edit-error { display: flex; align-items: center; gap: 4px; padding: 5px 12px; background: var(--alpha-2, #8881); flex-shrink: 0; font-size: 12px; }
 .sfv-edit-error > span { flex: 1; }
+/* cd2efac6e xb: the invalid-UTF-8 banner (tm = Su && Au && Lu && $p && !(U && Ii !== null)); the original paints it
+   "shrink-0 px-md py-1.25 bg-alpha-2 text-body text-primary", the same surface the save error uses. */
+.sfv-invalid-utf8 { flex-shrink: 0; padding: 5px 12px; background: var(--alpha-2, #8881); font: var(--cds-font-size-body) / var(--cds-leading-body) var(--cds-font-sans); color: var(--cds-text-primary); }
 .sfv-go-to-line .sfv-find-input[aria-invalid="true"] { border-color: var(--cds-text-danger); }
 .sfv-editor-shell { position: relative; flex: 1; min-height: 0; height: 100%; }
 .sfv-editor-tab-hint { position: absolute; bottom: 8px; right: 12px; pointer-events: none; border-radius: 4px; border: .5px solid var(--cds-border-strong); background: var(--cds-surface-1); padding: 4px 8px; font-size: var(--cds-font-size-footnote); color: var(--cds-text-secondary); box-shadow: 0 1px 2px #0001; }

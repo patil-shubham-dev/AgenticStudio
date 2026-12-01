@@ -332,7 +332,7 @@ export function priceEdited(prices, official, modelId) {
 // ---- Custom OpenAI-compatible providers (DeepSeek core only)
 // The Harness already ships the dormant `llm-pi-ai` adapter row (dsh-base);
 // its config `providers: {[route]: {displayName, api, baseURL, apiKeyEnv, models}}`
-// turns routes on. OpenClaude Desktop writes that one row through Settings › Harness's
+// turns routes on. Agentic Studio writes that one row through Settings › Harness's
 // managed overlay (harness-profile.cjs) and exports each key to the core
 // process as CODE_DESKTOP_PROVIDER_KEY_<ROUTE>; the key itself is stored
 // encrypted (Electron safeStorage), never in preferences.json or ~/.dsh.

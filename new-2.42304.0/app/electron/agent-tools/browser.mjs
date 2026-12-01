@@ -1,4 +1,4 @@
-// The Claude in Chrome equivalent: tools that act on pages in the user's own Chrome through the OpenClaude Desktop
+// The Claude in Chrome equivalent: tools that act on pages in the user's own Chrome through the Agentic Studio
 // Bridge extension (claude-ext/), by the DOM — refs from read_page / find, not screenshots and coordinates.
 // ctx.chromeBridge.call(name, args) is main.cjs's chrome-bridge-service.cjs for this session: it carries the call to
 // the extension through the native host (electron/browser/) and asks the user before the session first acts on a site.

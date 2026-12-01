@@ -21,7 +21,7 @@ export function captureRoutineOptions({ config, coreId, models, execution, previ
 // R4g-routines RT3 (research/r4-code-routines.md §5, §7, §10 WI-3): a Code task (kind 'code') runs as a Code session:
 // mode/surface 'code' and the Code start's instructions (main.jsx sendMessage: none on a core with customization, else
 // this line, the same as source-proposal-host.jsx CODE_DEVELOPER_INSTRUCTIONS).
-export const CODE_ROUTINE_INSTRUCTIONS = 'You are the assistant in OpenClaude Desktop, a local desktop client. Follow the user language. When asked for a plan, use the plan tool. Do not claim to be Claude.';
+export const CODE_ROUTINE_INSTRUCTIONS = 'You are the assistant in Agentic Studio, a local desktop client. Follow the user language. When asked for a plan, use the plan tool. Do not claim to be Claude.';
 export const routineKind = task => task?.kind === 'code' ? 'code' : 'cowork';
 
 /**

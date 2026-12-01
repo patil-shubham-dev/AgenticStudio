@@ -20,7 +20,7 @@ export const CLAUDE_ACTOR = Object.freeze({
   "Claude is blocked in {count, plural, one {# session} other {# sessions}}": "DeepSeek is blocked in {count, plural, one {# session} other {# sessions}}",
   "Claude is blocked in {count, plural, one {# more session} other {# more sessions}}": "DeepSeek is blocked in {count, plural, one {# more session} other {# more sessions}}",
   "Claude is working — wait for the turn to finish": "DeepSeek is working — wait for the turn to finish",
-  "You’re leaving Claude to visit an external link:": "You’re leaving OpenClaude Desktop to visit an external link:",
+  "You’re leaving Claude to visit an external link:": "You’re leaving Agentic Studio to visit an external link:",
   "Tell Claude what to change": "Tell DeepSeek what to change",
   "It can’t be created from here. Ask Claude to create it.": "It can’t be created from here. Ask DeepSeek to create it.",
   "Couldn’t create {name}. You can select Create file again or ask Claude to create it.": "Couldn’t create {name}. You can select Create file again or ask DeepSeek to create it.",

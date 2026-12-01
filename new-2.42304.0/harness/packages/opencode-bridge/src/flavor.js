@@ -24,6 +24,10 @@ export const FLAVORS = Object.freeze({
     envPrefix: 'OPENCODE',
     configFile: 'opencode.json',
     dataDir: 'opencode',
+    // `opencode serve` authenticates HTTP basic auth with this fixed username. Measured on 2.2.6:
+    // OPENCODE_SERVER_PASSWORD enables auth, but the name is not configurable (there is no
+    // OPENCODE_SERVER_USERNAME in the binary), and any other name is answered with 401.
+    serverUsername: 'opencode',
     // Attach-first (stage D): a running `opencode serve --service` writes its URL and Basic password to
     // service.json (server.js readServiceRegistration); the bridge adopts that service instead of spawning
     // its own — the free-model quota lives in the account's service state, so a private server could not

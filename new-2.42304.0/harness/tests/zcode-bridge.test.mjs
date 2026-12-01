@@ -16,6 +16,7 @@ import { LiveProjector, turnError, unifiedDiff } from '../packages/zcode-bridge/
 import { accountUsage, codeStats, sessionRevert } from '../packages/zcode-bridge/src/usage.js'
 import { builtinConfigNear, locateAgent, zcodePaths } from '../packages/zcode-bridge/src/locate.js'
 import { InteractionRegistry } from '../packages/zcode-bridge/src/interactions.js'
+import { directoryLink } from './symlink-support.mjs'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zcb-unit-'))
 
@@ -244,13 +245,15 @@ test('approvals: "allow for this session" never reaches outside the workspace', 
   const dir = fs.realpathSync(tmp())
   const ws = path.join(dir, 'project')
   fs.mkdirSync(path.join(ws, 'src'), { recursive: true })
-  fs.symlinkSync(path.join(dir, 'outside.txt'), path.join(ws, 'link.txt'))
+  fs.mkdirSync(path.join(dir, 'outside'))
+  fs.writeFileSync(path.join(dir, 'outside', 'secret.txt'), '')
+  directoryLink(path.join(dir, 'outside'), path.join(ws, 'link'))
   const inside = sessionGrant('Edit', { file_path: path.join(ws, 'src/app.js') }, { cwd: ws })
   assert.equal(inside.grantable, true)
   assert.equal(inside.key, sessionGrant('Edit', { file_path: path.join(ws, 'README.md') }, { cwd: ws }).key, 'one grant covers edits inside the workspace')
   assert.equal(sessionGrant('Edit', { file_path: 'src/new.js' }, { cwd: ws }).key, inside.key, 'relative paths resolve against the workspace')
   assert.notEqual(sessionGrant('Write', { file_path: path.join(ws, 'a') }, { cwd: ws }).key, inside.key, 'per tool')
-  for (const file of [path.join(os.homedir(), '.zshrc'), path.join(dir, 'outside.txt'), path.join(ws, 'link.txt'), path.join(ws, '..', 'x'), `${ws}-sibling/a`]) {
+  for (const file of [path.join(os.homedir(), '.zshrc'), path.join(dir, 'outside', 'secret.txt'), path.join(ws, 'link', 'secret.txt'), path.join(ws, '..', 'x'), `${ws}-sibling/a`]) {
     assert.deepEqual(sessionGrant('Edit', { file_path: file }, { cwd: ws }), { key: null, grantable: false }, file)
   }
   assert.deepEqual(sessionGrant('NotebookEdit', { notebook_path: '/etc/x.ipynb' }, { cwd: ws }), { key: null, grantable: false })

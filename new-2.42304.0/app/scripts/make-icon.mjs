@@ -2,10 +2,11 @@ import { chromium } from "../../tools/node_modules/playwright/index.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+// macOS-only icon build: renders the same Agentic Studio SVG generate-icon.mjs
+// uses, then lets sips/iconutil produce the .icns the mac packager expects.
 const root = path.resolve(import.meta.dirname, "../build");
 await fs.mkdir(path.join(root, "icon.iconset"), { recursive: true });
-const svg =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect x="62" y="62" width="900" height="900" rx="208" fill="#f4f1eb" stroke="#dedad2" stroke-width="3"/><path d="m410 346-167 166 167 166m204-332 167 166-167 166" fill="none" stroke="#b16c4d" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/><path d="m557 307-90 410" fill="none" stroke="#343330" stroke-width="45" stroke-linecap="round"/></svg>';
+const svg = await fs.readFile(new URL("../assets/openclaude-icon.svg", import.meta.url), "utf8");
 await fs.writeFile(path.join(root, "icon.svg"), svg);
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
@@ -14,7 +15,7 @@ try {
     deviceScaleFactor: 1,
   });
   await page.setContent(
-    `<style>html,body{margin:0;background:transparent}</style>${svg}`,
+    `<style>html,body{margin:0;background:transparent}svg{display:block;width:1024px;height:1024px}</style>${svg}`,
   );
   await page.screenshot({
     path: path.join(root, "icon.png"),
@@ -47,4 +48,4 @@ execFileSync("iconutil", [
   "-o",
   path.join(root, "icon.icns"),
 ]);
-console.log("Created OpenClaude Desktop app icon.");
+console.log("Created Agentic Studio app icon.");

@@ -23,14 +23,19 @@ test('moveToIndex moves one item and keeps the rest in order', () => {
   assert.equal(moveToIndex(same, 'z', 1), same);
 });
 
-test('the Terminal and Files strips drag through the shared hook and commit through their own reorder', () => {
+test('the Terminal strip drags through the shared hook and the Files strip through the shared ViewTabBar; each commits its own reorder', () => {
   const terminal = read('src/source-terminal-pane.jsx');
   assert.match(terminal, /useTabDragReorder\(\{ stripRef: tabList, itemSelector: "\[data-terminal-id\]"/);
   assert.match(terminal, /onReorder: \(id, toIndex, fromIndex\) => terminals\.move\(owner, id, toIndex - fromIndex\)/);
   assert.match(terminal, /shownTabs\.map\(\(tab, index\) => \(\n\s+<TerminalTab key=\{tab\.id\} tab=\{tab\} onPointerDown=/);
+  // W12c files-tabbar: the Files strip is the shared ViewTabBar (source-file-tabs.jsx), which owns the pointer drag
+  // itself (onGrab / data-dragging in the bar) and commits through the pane's own reorderFileTab.
   const files = read('src/source-session.jsx');
-  assert.match(files, /useTabDragReorder\(\{ stripRef: tabList, itemSelector: "\[data-vtb-id\]"/);
-  assert.match(files, /fileTabDrag\.order\(fileTabs, \(file\) => file\.path\)\.map/);
-  assert.match(files, /onPointerDown=\{overflowed \? undefined : onPointerDown\}/);
+  assert.match(files, /<SourceFileTabs[\s\S]*?onReorder=\{\(path, toIndex\) => setFileTabs\(\(files\) => reorderFileTab\(files, path, toIndex\)\)\}/);
+  const strip = read('src/source-file-tabs.jsx');
+  assert.match(strip, /<SourceViewTabBar[\s\S]*?onReorder=\{onReorder\}/);
+  const bar = read('src/generated/view-tabs/cfe7c4b3b-CP-IQXj8.js');
+  assert.match(bar, /onGrab\(e\.id,t\)/, 'the bar grabs the tab itself');
+  assert.match(bar, /"data-dragging"/, 'the bar marks its dragged tab');
   assert.match(read('src/source-session.css'), /\.source-file-tab\[data-tab-dragging\] \{\n  z-index: 2;\n\}/);
 });

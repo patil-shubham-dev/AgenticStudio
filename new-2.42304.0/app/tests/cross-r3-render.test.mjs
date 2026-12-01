@@ -9,7 +9,8 @@ createRequire(path.join(app, 'package.json'))('react-dom').createPortal = childr
 globalThis.innerWidth = 1200;
 // D21: source-session.jsx reaches the view-tabs graph (R2-topbar TT-07 attachment name), whose preload-helper calls
 // document.createElement("link") when it is evaluated, so the stub has one.
-globalThis.document ??= { body: { nodeType: 1, style: {} }, documentElement: { dataset: {}, style: {}, getAttribute: () => null }, createElement: () => ({}) };
+// W8-M9 stub contract (round4 integration, stub fields only): cds-core 9203795f reads these at load (official 4.16336.0): document.cookie.
+globalThis.document ??= { cookie: '' /* W8-M9: shared-0 CQ / Wo document.cookie */, body: { nodeType: 1, style: {} }, documentElement: { dataset: {}, style: {}, getAttribute: () => null, hasAttribute: () => false /* W14-code r4 R4T-02: the question card's cb8c5a88f ii pulls shared-52, which reads it at load */ }, createElement: () => ({}) };
 let server, React, render, load;
 before(async () => {
   React = (await import('react')).default;
@@ -36,7 +37,7 @@ test('Session status copies its id and info; per-token cores skip the usage-limi
   assert.match(html, /Account usage limits/);
   const perToken = render(React.createElement(SessionStatusDialog, { ...props, core: { name: 'DeepSeek Harness', version: null, perTokenBilling: true } }));
   assert.doesNotMatch(perToken, /Account usage limits/);
-  assert.match(sessionInfoText({ ...props, core: { name: 'Codex', version: '0.155.1' }, appVersion: '0.2.130' }), /Session ID: th-1\nSession: Fix bug\nCore: Codex 0\.155\.1\nOpenClaude Desktop: 0\.2\.130/);
+  assert.match(sessionInfoText({ ...props, core: { name: 'Codex', version: '0.155.1' }, appVersion: '0.2.130' }), /Session ID: th-1\nSession: Fix bug\nCore: Codex 0\.155\.1\nAgentic Studio: 0\.2\.130/);
 });
 
 test('Resume dialog: search, folder scope and a loading list', async () => {

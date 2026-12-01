@@ -98,7 +98,7 @@ export class AgentServer {
     this.extraEnv = env
     this.log = log
     this.onExit = onExit
-    this.username = 'code-desktop'
+    this.username = flavor.serverUsername || 'code-desktop'
     this.password = randomBytes(24).toString('hex')
     this.child = null
     this.url = null

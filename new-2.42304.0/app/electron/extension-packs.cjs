@@ -1,4 +1,4 @@
-// Extension Packs: OpenClaude Desktop is the frame; an Extension Pack adds an agent core to it (core-registry.mjs).
+// Extension Packs: Agentic Studio is the frame; an Extension Pack adds an agent core to it (core-registry.mjs).
 //
 // A pack is a folder or a .zip with
 //   manifest.json   {format: 1, version, core: {id, name, assistant?, vendor, engine, kind: "bridge"|"native", models?, homepage?,
@@ -25,6 +25,7 @@ const { registerCores, releaseAsset } = require("./core-registry.mjs");
 const { releaseProblem } = require("./core-manager.cjs");
 const { cleanSessionStore } = require("./settings-pages.cjs");
 const { extractCommand } = require("./archive-extract.cjs");
+const { DATA_DIR_NAME } = require("./app-identity.cjs");
 
 const FORMAT = 1;
 const ID = /^[a-z][a-z0-9-]{1,31}$/;
@@ -33,7 +34,7 @@ const MAX_FILES = 5000, MAX_BYTES = 200 * 1024 * 1024;
 const CAPABILITY = /^[A-Za-z][A-Za-z0-9]{0,40}$/;
 // Capabilities whose value is a word rather than true/false (core-registry.mjs header), with the words allowed.
 const WORD_CAPABILITIES = Object.freeze({ sandboxNetwork: Object.freeze(["policy", "always"]), reviewReadOnly: Object.freeze(["sandbox", "noEdits"]) });
-// Capabilities whose value is a list of names: nativeTools, the Claude Code tools the agent has itself (OpenClaude Desktop's
+// Capabilities whose value is a list of names: nativeTools, the Claude Code tools the agent has itself (Agentic Studio's
 // stand-ins for them aren't offered to it; main.cjs agentToolServedToCore).
 const LIST_CAPABILITIES = Object.freeze({ nativeTools: /^[A-Za-z][A-Za-z0-9_]{0,63}$/ });
 const capabilityValue = (key, value) => value === true || value === false || (Object.hasOwn(WORD_CAPABILITIES, key) && WORD_CAPABILITIES[key].includes(value))
@@ -132,8 +133,8 @@ const SYSTEM_PATH = /^(~\/|\/)[^\x00-\x1f\x7f]{1,300}$/;
 const SYSTEM_PATH_WIN32 = /^(~[\\/]|[A-Za-z]:[\\/])[^\x00-\x1f\x7f<>"|?*]{1,300}$/;
 const systemPathPattern = (platform = process.platform) => (platform === "win32" ? SYSTEM_PATH_WIN32 : SYSTEM_PATH);
 const DEFAULT_DATA_DIR = process.platform === "win32"
-  ? path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "OpenClaude Desktop")
-  : path.join(os.homedir(), "Library", "Application Support", "OpenClaude Desktop");
+  ? path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), DATA_DIR_NAME)
+  : path.join(os.homedir(), "Library", "Application Support", DATA_DIR_NAME);
 // The path with its longest existing ancestor resolved through symlinks, compared case-insensitively (APFS).
 function canonical(file) {
   let head = path.resolve(file), tail = [];
@@ -153,7 +154,7 @@ function cleanSystemPaths(value, forbidden, platform = process.platform) {
     const home = entry.startsWith("~/") || (platform === "win32" && entry.startsWith("~\\"));
     const file = canonical(home ? path.join(os.homedir(), entry.slice(2)) : entry);
     if (folders.some((folder) => within(file, folder)))
-      throw new Error("The extension pack’s agent.systemPaths can’t point into OpenClaude Desktop’s own folders or the pack itself.");
+      throw new Error("The extension pack’s agent.systemPaths can’t point into Agentic Studio’s own folders or the pack itself.");
   }
   return kept;
 }
@@ -178,7 +179,7 @@ function validatePack(root, { dataDir } = {}) {
   let manifest;
   try { manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8")); }
   catch { throw new Error("This isn’t an extension pack: manifest.json is missing or not valid JSON."); }
-  if (manifest?.format !== FORMAT) throw new Error(`This extension pack needs a newer OpenClaude Desktop (format ${manifest?.format ?? "unknown"}).`);
+  if (manifest?.format !== FORMAT) throw new Error(`This extension pack needs a newer Agentic Studio (format ${manifest?.format ?? "unknown"}).`);
   const source = manifest.core;
   if (!source || typeof source !== "object") throw new Error("The extension pack has no core.");
   const id = typeof source.id === "string" ? source.id : "";
@@ -364,7 +365,7 @@ function createExtensionPacks({ dataDir, getConfig = () => ({}), save = () => {}
     return offers;
   }
   /**
-   * Bundled packs the user added from an older OpenClaude Desktop: the app's own newer copy replaces them (a pack pins its
+   * Bundled packs the user added from an older Agentic Studio: the app's own newer copy replaces them (a pack pins its
    * agent's release, so an old copy keeps an old agent — Codex 0.155 can't list gpt-6.1-sol). Returns the ids updated.
    */
   async function upgradeBundled() {

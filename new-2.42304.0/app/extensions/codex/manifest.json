@@ -1,7 +1,7 @@
 {
   "format": 1,
   "version": "0.162.1",
-  "description": "OpenAI Codex for OpenClaude Desktop: the official open-source Codex CLI, whose app-server speaks OpenClaude Desktop's protocol itself.",
+  "description": "OpenAI Codex for Agentic Studio: the official open-source Codex CLI, whose app-server speaks Agentic Studio's protocol itself.",
   "core": {
     "id": "codex",
     "assistant": "Codex",

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import fsPaths from '../fs-paths.cjs';
 import { guestWorkdir } from './session-paths.mjs';
-import { outputSnapshot, changedOutputs } from './deliverables.mjs';
+import { outputSnapshot, deliverableRecords } from './deliverables.mjs';
 import { readRewindTranscript, sessionConfigDir, decideRewind, assistantMidTurn, isToolResultUser, isForkRefusal, validCliSessionId,
   REWIND_SEND_RACE, REWIND_START_RACE } from './rewind-chain.mjs';
 
@@ -287,7 +287,7 @@ export class CoworkSessions {
     // message.uuid") before init: drop the fork so the next turn resumes the session as it was.
     if (status === 'failed' && live.launch?.fork && !live.initialized && isForkRefusal(message) && row.pendingRewindTo === live.launch.fork.at) delete row.pendingRewindTo;
     if (status === 'completed') {
-      const deliverables = changedOutputs(row.thread.cwd, live.outputs);
+      const deliverables = deliverableRecords(row.thread.cwd, live.outputs);
       if (deliverables.length) this.item(live, { id: randomUUID(), type: 'dynamicToolCall', tool: 'present', namespace: null,
         arguments: {}, status: 'completed', success: true, contentItems: [], durationMs: null, codeDesktop: { deliverables } }, true);
     }

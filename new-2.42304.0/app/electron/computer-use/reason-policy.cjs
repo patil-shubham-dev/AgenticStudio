@@ -83,6 +83,15 @@ const BLOCK = Object.freeze({
   // app_menu (native MenuBar.swift). Not an AX rung (a menu command has no raw fallback); listed so the codes read as known.
   menu_item_disabled: "official: the menu item reads as disabled (AXEnabled false); it was not pressed",
   menu_press_failed: "official: the menu item was found but could not be pressed — it offers no AXPress / AXPick, or the action returned an AX error (axError); nothing ran",
+  // Win32 driver (native/computer-use/win32/computer_use_win32.cpp). Each is a refusal by construction:
+  //   role_mismatch            the stored index now resolves to a different control role (re-render) — never retargeted
+  //   elevated_target          the window's process is elevated or another user's; its controls cannot be inspected
+  //   window_not_found         no foreground window / the requested window id does not exist
+  //   feature_unavailable      a native surface this driver does not implement (Windows menu bars)
+  role_mismatch: "win32: the element at the stored index changed role since the summary; nothing was delivered",
+  elevated_target: "win32: the target process is elevated or owned by another user, so its controls cannot be verified",
+  window_not_found: "win32: the requested window (or any foreground window) does not exist",
+  feature_unavailable: "win32: this native surface is not implemented on Windows (menu bar reading / pressing)",
   app_is_frontmost: "local app_focus: the app is in front and the user works in it; its focus is not moved",
   // Raw-rung refusals (RawInput.swift / EventFactory.swift). Never AX results, but listed so a raw refusal that is
   // passed back through decide() reads as known, not unclassified.

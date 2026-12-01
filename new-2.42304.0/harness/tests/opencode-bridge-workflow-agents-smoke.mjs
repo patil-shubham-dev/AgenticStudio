@@ -219,7 +219,11 @@ async function runFlavor(flavor) {
     })
     if (flavor === 'mimo') {
       // The app's own bridge, Ask permissions, OpenClaude Desktop's tools server attached (here: the echo server named code_desktop).
-      const appEnv = { ...env, CODE_DESKTOP_AGENT_TOOLS_SERVER: JSON.stringify({ name: 'code_desktop', command: process.execPath, args: [mcpScript], env: {} }), CODE_DESKTOP_AGENT_TOOLS_SOCKET: path.join(home, 'tools.sock'), CODE_DESKTOP_AGENT_TOOLS_TOKEN: 'smoke-token' }
+      // Windows has no filesystem unix sockets (production uses a named pipe — agent-tools-host.cjs); mirror it.
+      const toolsSocket = process.platform === 'win32'
+        ? `\\\\.\\pipe\\openclaude-tools-smoke-${process.pid}-${Math.random().toString(36).slice(2)}`
+        : path.join(home, 'tools.sock')
+      const appEnv = { ...env, CODE_DESKTOP_AGENT_TOOLS_SERVER: JSON.stringify({ name: 'code_desktop', command: process.execPath, args: [mcpScript], env: {} }), CODE_DESKTOP_AGENT_TOOLS_SOCKET: toolsSocket, CODE_DESKTOP_AGENT_TOOLS_TOKEN: 'smoke-token' }
       delete appEnv.CODE_DESKTOP_WORKFLOW_RUNNER
       const app = runnerClient(appEnv, { decision: 'accept' })
       try {

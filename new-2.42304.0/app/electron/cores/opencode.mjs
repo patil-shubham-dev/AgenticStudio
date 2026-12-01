@@ -36,6 +36,10 @@ export default Object.freeze({
     agentsList: true, primaryAgents: true, coreSettings: true,
     // The bridge's Seatbelt profile (opencode-bridge sandbox.js) denies network unless sandboxPolicy.networkAccess allows it.
     sandboxNetwork: "policy",
+    // The bridge can run this core as plain chat (CODE_DESKTOP_CHAT_MODE=plain): no app-tools MCP server, no tool
+    // definitions, no approval cards. Tools are the default (the upstream approach); plain chat is the opt-out.
+    plainChat: true,
+    modelRefresh: true,
     // No tool search; it re-lists on tools/list_changed: the long app tool groups wait behind load_tools.
     deferAppTools: true,
   }),
@@ -45,7 +49,7 @@ export default Object.freeze({
   sessionStore: Object.freeze({ database: "~/.local/share/opencode" }),
   // Settings › Customize › Plugins › Add plugin (customize-model pluginFormCopy): what OpenCode's plugin list takes.
   plugins: Object.freeze({ format: "An npm package name or a file path to a plugin module.", placeholder: "package-name or /path/to/plugin.js" }),
-  // The user's own config; OpenClaude Desktop's overlay lives in the bridge state folder (OPENCODE_CONFIG_DIR).
+  // The user's own config; Agentic Studio's overlay lives in the bridge state folder (OPENCODE_CONFIG_DIR).
   configFile: "~/.config/opencode/opencode.json",
   skillRoots: Object.freeze(["<project>/.opencode/skills", "~/.config/opencode/skills", "<project>/.claude/skills", "~/.claude/skills", "<project>/.agents/skills", "~/.agents/skills"]),
   // Settings › Account: the agent's own sign-ins (account/login/start codeDesktop.provider / .template).

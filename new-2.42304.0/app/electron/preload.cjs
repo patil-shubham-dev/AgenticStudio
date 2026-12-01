@@ -20,8 +20,14 @@ contextBridge.exposeInMainWorld("desktop", {
     ipcRenderer.on('desktop:file-autosave-flush', listener);
     return () => ipcRenderer.removeListener('desktop:file-autosave-flush', listener);
   },
-  // Finder drops arrive as File objects; only the main process may stat them.
-  pathForFile: (file) => { try { return webUtils.getPathForFile(file) || ""; } catch { return ""; } },
+  // Finder drops arrive as File objects; only the main process may stat them. A path read here belongs to a File the
+  // user gave the page, so main records it as user-chosen (convert-document reads only those; w13-chatfn-attachments).
+  pathForFile: (file) => {
+    let filePath = "";
+    try { filePath = webUtils.getPathForFile(file) || ""; } catch { return ""; }
+    if (filePath) ipcRenderer.send("desktop:attachment-path", filePath);
+    return filePath;
+  },
   onEvent: (handler) => {
     // Each subscriber on its own: ipcRenderer calls its listeners in turn, so one that threw would keep the event from
     // every listener after it (the session reducer included) and the transcript would stop following the core.

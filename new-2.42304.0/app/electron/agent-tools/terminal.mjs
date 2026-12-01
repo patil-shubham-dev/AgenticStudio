@@ -1,4 +1,4 @@
-// Agent tools for the built-in Terminal pane (served by agent-tools-host.cjs over OpenClaude Desktop's local MCP server).
+// Agent tools for the built-in Terminal pane (served by agent-tools-host.cjs over Agentic Studio's local MCP server).
 // Modeled on the official Claude Desktop 2.2553.1 "terminal" MCP server (index.chunk-DsuwRfEi.js): read-only
 // list/read, open_terminal_tab (a shell at its prompt, nothing typed), and run_in_terminal, which types a command only
 // after the user approves it in the app's approval card.
@@ -152,7 +152,7 @@ export const tools = [
   {
     name: "run_in_terminal",
     title: "Run in terminal",
-    description: "Type a shell command into a new tab of the user's Terminal panel (beside this conversation) and press Enter, after the user approves it in the app. The command runs in the user's interactive login shell (with their aliases, PATH and credentials) on their computer, outside any sandbox, keeps running after your turn ends, and the user can watch it, type into it and stop it with Ctrl-C. Returns the tab's tab_id once the command is typed; read what it printed with read_terminal {tab_id, wait_for_output_ms}. Prefer this over a sandboxed shell for long-running or interactive things the user should see and control — dev servers, file watchers, test runners in watch mode, log tails, REPLs. `command` is one complete command line in printable ASCII; multi-line input, here-documents, unclosed quotes, trailing operators and shell prompt/startup settings are refused before anything is typed.",
+    description: `Type a shell command into a new tab of the user's Terminal panel (beside this conversation) and press Enter, after the user approves it in the app. The command runs in the user's interactive login shell (with their aliases, PATH and credentials) on their computer, outside any sandbox, keeps running after your turn ends, and the user can watch it, type into it and stop it with Ctrl-C. Returns the tab's tab_id once the command is typed; read what it printed with read_terminal {tab_id, wait_for_output_ms}. Prefer this over a sandboxed shell for long-running or interactive things the user should see and control — dev servers, file watchers, test runners in watch mode, log tails, REPLs. \`command\` is one complete command line in printable ASCII; multi-line input, here-documents, unclosed quotes, trailing operators and shell prompt/startup settings are refused before anything is typed.${process.platform === "win32" ? " On Windows the tab runs PowerShell: Windows PowerShell 5.1 (the fallback when pwsh is not installed) has no `&&` or `||`; separate commands with `;` or call this tool once per command." : ""}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -166,7 +166,8 @@ export const tools = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     handler: async (args = {}, ctx) => {
       const { service, owner, sessionId, cwd: root } = scope(ctx);
-      const problem = commandProblem(args.command);
+      // The tab's shell decides which syntax is valid: Windows PowerShell 5.1 rejects `&&`/`||` (terminal-model).
+      const problem = commandProblem(args.command, { shell: typeof service.shellPath === "function" ? service.shellPath() : null });
       if (problem) throw new Error(`${problem} Nothing was typed.`);
       const command = args.command.trim();
       const folder = startFolder(args.cwd, root);

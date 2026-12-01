@@ -1,16 +1,22 @@
-import { localizeBridgeText } from "./bridge-text-model.mjs";
+import { FREE_TIER_WAIT, localizeBridgeText } from "./bridge-text-model.mjs";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { SourceDisclosure } from "./source-disclosure.jsx";
 import { SourceSettingsButton } from "./source-settings-button.jsx";
 import { createClipboardFeedback } from "./clipboard-feedback.mjs";
-import { describeTurnError, TURN_ERROR_ICONS, turnErrorDetails, turnErrorStatus } from "./turn-error-model.mjs";
+import { describeTurnError, TURN_ERROR_ICONS, turnErrorDetails, turnErrorHint, turnErrorStatus } from "./turn-error-model.mjs";
 import "./source-turn-error.css";
 import { t } from "../electron/i18n/index.mjs";
 
 function usageLimitView(view, error, limitReset) {
-  const message = typeof error?.message === "string" ? error.message.trim() : "";
-  const specific = message && message.length <= 400 && !/^usage limit/i.test(message) && /usage limit|credits|upgrade|admin|try again at/i.test(message);
+  const raw = typeof error?.message === "string" ? error.message.trim() : "";
+  // A bridge's fixed sentence reads in the UI language (the free tier's wait is one).
+  const message = localizeBridgeText(raw);
+  // The provider's own words are the hint when they say more than the generic one: Codex's upgrade / credits / admin
+  // text, and the free tier's wait (how long the spent quota lasts, and that another provider can take over meanwhile)
+  // — the wait and the way out are what the user needs without opening the details.
+  const specific = raw && raw.length <= 400 && !/^usage limit/i.test(raw)
+    && (/usage limit|credits|upgrade|admin|try again at/i.test(raw) || FREE_TIER_WAIT.test(raw));
   const hint = [specific ? message : view.hint, limitReset?.label].filter(Boolean).join(" ");
   return { ...view, hint, retryHelps: view.retryHelps && !limitReset?.active };
 }
@@ -75,7 +81,11 @@ function ErrorIcon({ kind }) {
 // — onGoBack resolves to the composer text, onPrefill puts it there and focuses it. No host category is a confirm
 // prompt (imported_needs_resume_confirm, repository_review_needed, ssh_reattach_blocked, remote_helper_update_required).
 export function SourceTurnError({ error, turnId, variant = "card", onRetry, onCompact, onViewUsage, onNewSession, onContinue, onOpenSettings, onOpenLink, limitReset = null, autoContinue = null,
-  onRewind, onSwitchModel, onSignIn, signInLabel = "", signedInAgain = false, onEditConfig, model = "", onDismiss, onGoBack, onPrefill }) {
+  onRewind, onSwitchModel, onSignIn, signInLabel = "", signedInAgain = false, onEditConfig, model = "", onDismiss, onGoBack, onPrefill,
+  // W14-code r2-composer-01, adapted to the host card: the hint is for what the card offers — whether the session can
+  // still take a message decides hintWithoutRetry vs hintWithoutComposer. (Upstream's official card surfaces ride the
+  // 3.6556.2 generated slice this tree does not carry; the host card keeps its own structure.)
+  composer = true }) {
   const base = describeTurnError(error, { canRewind: !!onRewind, signIn: !!onSignIn, model });
   const view = base.category === "rate_limit" ? usageLimitView(base, error, limitReset) : base;
   // A bridge's fixed English sentence (bridge-text-model.mjs) reads in the UI language.
@@ -144,6 +154,11 @@ export function SourceTurnError({ error, turnId, variant = "card", onRetry, onCo
     ? <label className="ste-auto"><input type="checkbox" role="switch" checked={autoContinue.armed} onChange={(event) => autoContinue.onChange(event.target.checked)} />{t("Auto-continue when limits reset")}</label> : null;
   const actions = goBack || compact || rewind || retry || switchModel || signInButton || usage || settings || platform || newSession || review || acknowledge || auto || links || editConfig || newBudgetSession
     ? <>{auto}{rewind}{compact}{usage}{settings}{platform}{switchModel}{goBack}{retry}{signInButton}{review}{newSession}{acknowledge}{links}{editConfig}{newBudgetSession}</> : null;
+  // c96d752d0 pK `nt`: the hint for what the card offers (Try again shown and not yet pressed; else whether a message
+  // can still be sent). Armed auto-continue keeps its own resuming label (approval-current.js:34430-34480).
+  const hint = turnErrorHint(view, { retry: !!(onRetry && !latched), composer });
+  const resuming = autoContinue?.armed && limitReset?.resetsAtMs
+    ? t("Auto-resuming at {time}", { time: new Date(limitReset.resetsAtMs).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) }) : null;
   return <div className="source-message ste-card" data-turn-error="card" data-turn-id={turnId} data-error-category={view.category}>
     <div className="ste-body">
       <div className="ste-header"><ErrorIcon kind={view.icon}/><span className="ste-headline">{view.headline}</span>
@@ -151,7 +166,7 @@ export function SourceTurnError({ error, turnId, variant = "card", onRetry, onCo
           <SourceSettingsButton variant="ghost" iconOnly size="sm" icon="X" iconSize="auto" aria-label={t("Dismiss")}
             onMouseDown={(event) => event.preventDefault()} onClick={onDismiss} className="text-muted hover:text-primary"/>
         </span>}</div>
-      {view.hint && <span className="ste-hint">{autoContinue?.armed && limitReset?.resetsAtMs ? t("Auto-resuming at {time}", { time: new Date(limitReset.resetsAtMs).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) }) : view.hint}</span>}
+      {view.hint && <span className="ste-hint">{resuming ?? hint}</span>}
       {misaligned && reviewing && view.findings && <div className="ste-findings" role="region" aria-label={t("Findings")}>
         <span className="ste-details-text">{view.findings}</span>
       </div>}

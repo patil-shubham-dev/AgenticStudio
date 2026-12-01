@@ -167,7 +167,7 @@ test('the app waits at least as long as the extension may take for a call', asyn
 
 test('no extension connected: one clear error for the model', async () => {
   const service = createChromeBridgeService({ connect: async () => { throw new BridgeError('not_connected', 'no native host is running'); } });
-  await assert.rejects(service.call('s1', 'tabs_context', {}), (error) => error.code === 'not_connected' && /OpenClaude Desktop Bridge extension/.test(error.message));
+  await assert.rejects(service.call('s1', 'tabs_context', {}), (error) => error.code === 'not_connected' && /Agentic Studio Bridge extension/.test(error.message));
   assert.equal((await service.status()).connected, false);
 });
 

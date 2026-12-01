@@ -55,6 +55,26 @@ test('the health probe carries the basic-auth header like every server request',
   } finally { server.close() }
 })
 
+test('an OpenCode private server authenticates as the fixed `opencode` user', async () => {
+  // Measured on 2.2.6: OPENCODE_SERVER_PASSWORD turns basic auth on, but the username is not
+  // configurable (no OPENCODE_SERVER_USERNAME in the binary) and any other name gets 401.
+  // The old `code-desktop` name made the health probe retry until its 60 s deadline.
+  const { FLAVORS } = await import(new URL('../packages/opencode-bridge/src/flavor.js', import.meta.url).href)
+  const { AgentServer } = await import(serverModule)
+  const agent = new AgentServer({ flavor: FLAVORS.opencode, binary: 'opencode' })
+  assert.equal(agent.username, 'opencode')
+  let authorization = null
+  const { server, url } = await listen((req, res) => {
+    authorization = req.headers.authorization
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ version: '2.2.6' }))
+  })
+  try {
+    await agent.probe(url)
+    assert.equal(authorization, 'Basic ' + Buffer.from(`opencode:${agent.password}`).toString('base64'))
+  } finally { server.close() }
+})
+
 test('an OpenCode 1.x server answers /global/health with JSON and is generation v1', async () => {
   const { server, url } = await listen((req, res) => {
     if (req.url === '/api/info') {

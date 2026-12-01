@@ -5,6 +5,7 @@ import { SourcePopover } from "./source-popover";
 import { attachmentOpenAction, attachmentViewerState, extensionOf } from "./composer-attachments-model.mjs";
 import { SourceImageViewer } from "./source-image-viewer.jsx";
 import { SourceSelectedElementPill } from "./source-selected-element.jsx";
+import { convertedTooltip } from "./chat-attachment-model.mjs"; // w13-close-chat-composer
 import { createSelectedElementChipBody } from "./generated/code-editor/preview-element-chip.mjs";
 import "./source-composer-attachments.css";
 import { t } from "../electron/i18n/index.mjs";
@@ -44,7 +45,10 @@ function AttachmentPill({ entry, onRemove, onOpen, disabled }) {
   );
   return (
     <div data-cds-attachment="" className="sca-pill" data-kind={entry.kind} data-status={entry.status}>
-      <SourceTooltip content={name}>{body}</SourceTooltip>
+      {/* w13-close-chat-composer (chatfn-attachments-02): shared-7's file tile hands its type tag OD {tooltipText: "PDF
+          converted to text"} for a converted PDF (`t.file_type === "pdf"`); this pill's type tag is the extension caption
+          inside the one pill tooltip, so the line rides as that tooltip's detail. */}
+      <SourceTooltip content={name} detail={convertedTooltip(entry) ?? undefined}>{body}</SourceTooltip>
       <button type="button" tabIndex={-1} aria-label={t("Remove {name}", { name })} className="epitaxy-pill-remove sca-remove"
         disabled={disabled} onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => { event.stopPropagation(); event.preventDefault(); onRemove(entry.id); }}>

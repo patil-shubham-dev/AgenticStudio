@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { READ_ONLY_TOOLS, SessionGrants, acceptsEdit, applyPermissions, approvalAnswer, approvalDecision, canonicalTarget, childApproval, childDecision, escalationModeOf, extraRootsOf, grantKeyFor, livePermissions, preExecuteDecision, presetFor, presetTarget, reasonFor, rootThreadFor, sessionGrantable, updatePermission, withinRoots, writesInsideRoots } from '../packages/codex-app-server/src/approval.js'
 import { toolItem } from '../packages/codex-app-server/src/projection.js'
+import { directoryLink } from './symlink-support.mjs'
 
 // dsh-sandbox approveEscalation's request text (lib/index.js:105-113).
 const escalation = (mode, why) => ({
@@ -97,8 +98,8 @@ test('extra roots: canonical, without cwd; writes inside them pass, symlinks out
   try {
     const cwd = path.join(base, 'project'), extra = path.join(base, 'extra'), outside = path.join(base, 'outside')
     for (const dir of [cwd, extra, outside]) await mkdir(dir)
-    await symlink(outside, path.join(extra, 'escape'))
-    await symlink(extra, path.join(base, 'extra-link'))
+    await directoryLink(outside, path.join(extra, 'escape'))
+    await directoryLink(extra, path.join(base, 'extra-link'))
     await writeFile(path.join(outside, 'secret'), '')
     // The app sends [cwd, ...additional folders]; a symlinked spelling resolves.
     const roots = await extraRootsOf([cwd, path.join(base, 'extra-link'), 'relative', 7, path.join(base, 'missing')], cwd)
@@ -138,12 +139,14 @@ test('extra roots: a `..` after a symlink is resolved as Harness resolves it, ne
   try {
     const extra = path.join(base, 'extra'), outside = path.join(base, 'outside'), project = path.join(base, 'p'), cwd = path.join(project, 'app')
     for (const dir of [extra, path.join(outside, 'deep'), cwd]) await mkdir(dir, { recursive: true })
-    await symlink(path.join(outside, 'deep'), path.join(extra, 'link'))
-    await symlink(outside, path.join(cwd, 'esc'))
+    await directoryLink(path.join(outside, 'deep'), path.join(extra, 'link'))
+    await directoryLink(outside, path.join(cwd, 'esc'))
 
     // Built by concatenation: path.join would collapse `link/..` before the check.
     const climbing = extra + '/link/../secret.txt'
-    assert.equal(await canonicalTarget(climbing), path.join(outside, 'secret.txt'))
+    // Windows normalizes `..` before following a reparse point, so link/.. is extra itself; POSIX resolves
+    // the link first and climbs out of its target. Either way the result is the path the OS writes to.
+    assert.equal(await canonicalTarget(climbing), path.join(process.platform === 'win32' ? extra : outside, 'secret.txt'))
     assert.equal(await canonicalTarget(extra + '/missing/../x'), null)
     assert.equal(await writesInsideRoots(writeCall(climbing, path.join(base, 'elsewhere')), [extra]), false)
     // The user added a parent of cwd; the model planted cwd/esc -> outside and
@@ -338,7 +341,7 @@ test('Accept edits: workspace write/edit runs without the Ask card; bash, other 
   try {
     const cwd = path.join(base, 'project'), extra = path.join(base, 'extra'), outside = path.join(base, 'outside')
     for (const dir of [cwd, extra, outside]) await mkdir(dir)
-    await symlink(outside, path.join(cwd, 'escape'))
+    await directoryLink(outside, path.join(cwd, 'escape'))
     const permission = { approvalPolicy: 'untrusted', sandbox: 'workspace-write', mode: 'acceptEdits', afterPlan: 'auto', extraRoots: [extra] }
     const gate = (toolName, args, overrides = {}) => preExecuteDecision({ permission: { ...permission, ...overrides }, toolName, args, cwd })
     // Inside cwd (absolute or relative, new or existing) and inside an extra root: no card.

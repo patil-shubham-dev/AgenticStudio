@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { localizeBridgeText, localizeBridgeNote } from '../src/bridge-text-model.mjs';
+import { FREE_TIER_WAIT, localizeBridgeText, localizeBridgeNote } from '../src/bridge-text-model.mjs';
 import { setLocale } from '../electron/i18n/index.mjs';
 
 test('known bridge sentences read in the UI language, placeholders kept; anything else unchanged', (context) => {
@@ -25,6 +25,20 @@ test('bridge warnings with the core or file names filled in read in the UI langu
   assert.match(localizeBridgeText('Qwen Code restarted to apply the stricter permission mode, which stopped its background work (npm test).'), /^Qwen Code 已重启.*（npm test）/);
   assert.equal(localizeBridgeText('Qwen Code could not restore some files: a.js, b.js'), 'Qwen Code 未能恢复部分文件：a.js, b.js');
   assert.match(localizeBridgeText('Gemini CLI ignores this folder’s GEMINI.md, .gemini settings, hooks, skills and connectors until you trust the folder.'), /^在你信任此文件夹之前/);
-  assert.match(localizeBridgeText('Gemini CLI starts no connectors here, including OpenClaude Desktop’s preview, terminal, Workflow, question and file tools, until you trust the folder.'), /^在你信任此文件夹之前.*终端/);
-  assert.match(localizeBridgeText('Gemini CLI ignores this folder’s GEMINI.md, .gemini settings, hooks and skills, and starts no connectors (OpenClaude Desktop’s preview, terminal, Workflow, question and file tools included), until you trust the folder.'), /^在你信任此文件夹之前.*钩子和技能/);
+  assert.match(localizeBridgeText('Gemini CLI starts no connectors here, including Agentic Studio’s preview, terminal, Workflow, question and file tools, until you trust the folder.'), /^在你信任此文件夹之前.*终端/);
+  assert.match(localizeBridgeText('Gemini CLI ignores this folder’s GEMINI.md, .gemini settings, hooks and skills, and starts no connectors (Agentic Studio’s preview, terminal, Workflow, question and file tools included), until you trust the folder.'), /^在你信任此文件夹之前.*钩子和技能/);
+});
+
+test("the free tier wait reads in the UI language, and the card knows the sentence", (context) => {
+  context.after(() => setLocale('en-US'));
+  const sentence = 'The request was rate limited. — the free-tier rate limit renews in 17 h 06 min; it recovers on its own. You can switch to another provider in Settings › Cores meanwhile.';
+  // English is the source: the wait is substituted back into the sentence.
+  assert.equal(localizeBridgeText(sentence), sentence);
+  assert.equal(FREE_TIER_WAIT.test(sentence), true);
+  assert.equal(FREE_TIER_WAIT.test('Something else.'), false);
+  setLocale('zh-CN');
+  const zh = localizeBridgeText(sentence);
+  assert.match(zh, /17 h 06 min/);
+  assert.equal(zh.includes('renews in'), false);
+  assert.match(zh, /免费额度/);
 });

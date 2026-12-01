@@ -1,6 +1,6 @@
 // Claude Desktop 2.42304.0's ccd_turn server (main index.chunk-B5tintml.js Qt / Zt / ft): update_plan (the task list the
 // app shows under the latest message while the agent works) and wrap_up (the next-step box at the end of a turn), served
-// to every core through OpenClaude Desktop's own MCP server (mcp__code_desktop__update_plan / wrap_up; officially
+// to every core through Agentic Studio's own MCP server (mcp__code_desktop__update_plan / wrap_up; officially
 // mcp__ccd_turn__update_plan / wrap_up).
 //
 // The definitions (Tt / Ft descriptions, Et / Lt inputSchemas, readOnlyHint, alwaysLoad) and the handler (Zt: every

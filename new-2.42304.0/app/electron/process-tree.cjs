@@ -24,12 +24,47 @@ function killTree(pid, signal = "SIGTERM", { platform = process.platform, group 
 }
 
 const pathKey = (env) => Object.keys(env || {}).find((key) => key.toUpperCase() === "PATH") || "PATH";
+const fileExists = (file) => { try { return fs.statSync(file).isFile(); } catch { return false; } };
+
+const CMD_SHIM = /"%(?:~dp0|dp0%)\\?([^"%]+)"\s*%\*/i;
+const SH_SHIM = /exec\s+"\$basedir[\\/]([^"]+)"/i;
+
+/**
+ * The program an npm shim runs, resolved beside the shim: a `.cmd` shim (cmd-shim's `"%dp0%\node_modules\…" %*`) or
+ * the extension-less POSIX shim npm writes when a package's bin is a native .exe (cmd-shim writes this form for
+ * `@opencode/cli`, so `opencode` on Windows PATH is that file, not a .cmd). `{ file: null, stale: true }` when the
+ * shim names a target that is gone, so discovery can skip a half-removed global package instead of reporting it
+ * installed. null when the file isn't such a shim.
+ */
+function windowsShimTarget(shim, { read = (file) => fs.readFileSync(file, "utf8"), exists = fileExists } = {}) {
+  if (typeof shim !== "string" || !shim) return null;
+  const cmd = /\.(cmd|bat)$/i.test(shim);
+  if (!cmd && path.win32.extname(shim)) return null;
+  let text;
+  try { text = String(read(shim)); } catch { return null; }
+  const match = (cmd ? CMD_SHIM : SH_SHIM).exec(text);
+  if (!match) return null;
+  const file = path.win32.join(path.win32.dirname(shim), match[1].replace(/\//g, "\\"));
+  if (!exists(file)) return { file: null, stale: true };
+  return { file, node: !/\.(exe|com)$/i.test(file) };
+}
 
 /** The file a Windows command name runs (an absolute or relative path, or a name looked up on PATH with PATHEXT); null if none. */
-function resolveWindowsCommand(command, { env = process.env, cwd = process.cwd(), exists = (file) => { try { return fs.statSync(file).isFile(); } catch { return false; } } } = {}) {
+function resolveWindowsCommand(command, { env = process.env, cwd = process.cwd(), exists = fileExists, read } = {}) {
   if (typeof command !== "string" || !command) return null;
   const exts = String(env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean).map((ext) => ext.toLowerCase());
-  const withExt = (base) => (path.win32.extname(base) && exists(base) ? [base] : []).concat(exts.map((ext) => base + ext)).find(exists) || null;
+  const withExt = (base) => {
+    if (path.win32.extname(base) && exists(base)) return base;
+    const found = exts.map((ext) => base + ext).find(exists);
+    if (found) return found;
+    // Extension-less npm shims (the POSIX form) name the real program; a .js target needs a runner, so it is left to
+    // core-manager's systemInstall (which knows to start it under Node), never returned as a bare command here.
+    if (!path.win32.extname(base) && exists(base)) {
+      const target = windowsShimTarget(base, read ? { exists, read } : { exists });
+      if (target?.file && !target.node) return target.file;
+    }
+    return null;
+  };
   if (/[\\/]/.test(command) || path.win32.isAbsolute(command)) return withExt(path.win32.resolve(cwd, command));
   for (const dir of String(env[pathKey(env)] || "").split(";").filter(Boolean)) {
     const found = withExt(path.win32.join(dir.trim().replace(/^"|"$/g, ""), command));
@@ -65,4 +100,4 @@ function windowsSpawn(command, args = [], options = {}, { platform = process.pla
     options: { windowsHide: true, ...options, windowsVerbatimArguments: true } };
 }
 
-module.exports = { killTree, resolveWindowsCommand, windowsSpawn, escapeArgument };
+module.exports = { killTree, resolveWindowsCommand, windowsShimTarget, windowsSpawn, escapeArgument };

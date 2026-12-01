@@ -12,7 +12,7 @@ export function gitDownloadUrl(platform) {
 
 /** rY (neededFor 'worktree'): the composer's one-line reason. */
 export function gitWarning(reason) {
-  if (reason === "exec_blocked") return t("Your system blocked OpenClaude Desktop from running Git.");
+  if (reason === "exec_blocked") return t("Your system blocked Agentic Studio from running Git.");
   if (reason === "startup_failed") return t("Git is installed but isn’t working.");
   return t("Git is required to use a worktree.");
 }
@@ -20,7 +20,7 @@ export function gitWarning(reason) {
 // main.cjs prepare-worktree's rejection messages (English on the wire; only an Error's message crosses IPC).
 export const GIT_FAILURE_MESSAGES = Object.freeze({
   missing: "Git is required to use a worktree.",
-  exec_blocked: "Your system blocked OpenClaude Desktop from running Git.",
+  exec_blocked: "Your system blocked Agentic Studio from running Git.",
   startup_failed: "Git is installed but isn’t working.",
 });
 
@@ -45,13 +45,13 @@ export function gitDialogCopy({ reason, platform = "darwin", detail = null, term
   if (reason === "startup_failed") return {
     title: t("Git isn’t working"),
     description: platform === "darwin"
-      ? t("Git is installed, but it failed to start. This usually means it can’t read its configuration file. If the error below says “Operation not permitted”, grant OpenClaude Desktop Full Disk Access in System Settings → Privacy & Security, then try again.")
+      ? t("Git is installed, but it failed to start. This usually means it can’t read its configuration file. If the error below says “Operation not permitted”, grant Agentic Studio Full Disk Access in System Settings → Privacy & Security, then try again.")
       : t("Git is installed, but it failed to start. This usually means it can’t read a configuration file. Check your Git configuration, then try again."),
     detail: detail || null, confirmLabel: t("Got it"), cancelLabel: t("Not now"), action: "acknowledge",
   };
   if (reason === "exec_blocked") return {
     title: t("Git was blocked"),
-    description: t("Git is installed, but your system blocked OpenClaude Desktop from running it. This is usually an endpoint security or application control policy. To continue without Git, turn off the worktree option. To use a worktree, ask your IT team to allow OpenClaude Desktop to run Git."),
+    description: t("Git is installed, but your system blocked Agentic Studio from running it. This is usually an endpoint security or application control policy. To continue without Git, turn off the worktree option. To use a worktree, ask your IT team to allow Agentic Studio to run Git."),
     confirmLabel: t("Got it"), cancelLabel: t("Not now"), action: "acknowledge",
   };
   // nY f/KJ: with a terminal to type into, macOS and Windows offer 'Open in terminal' (the install command waits for

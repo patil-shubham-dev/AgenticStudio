@@ -55,7 +55,6 @@ import { userMessageContent, shownUserItem } from "./composer-attachments-model.
 import { demonstrationOf } from "./watch-record-model.mjs";
 import { SourceWatchRecordMessage } from "./source-watch-record.jsx";
 import { WebLinkContext } from "./web-link-context.mjs";
-import { moveToIndex, useTabDragReorder } from "./use-tab-drag-reorder.mjs";
 import React, {
   useCallback,
   useEffect,
@@ -80,16 +79,15 @@ import { SourceResponseImage } from './source-response-image.jsx';
 import { responseImageTarget } from './response-image-model.mjs';
 import { ResponseTaskInput, ResponseTaskItem } from './source-response-task.jsx';
 import { Icon } from "./icons";
-import { SourceTooltip, SourceTooltipGroup } from "./source-tooltip.jsx";
+import { SourceTooltip } from "./source-tooltip.jsx";
 import { SourceUserFileCard } from "./source-user-file-card.jsx"; // R2-topbar TT-07
 import { SourceMenu } from "./source-menu.jsx";
-import { FILE_TAB_LABELS, fileViewerMenuItems, fileTabsToRight, insertFileTab, moveFileTab, tabDetail, tabMenuItems, tabRelativePath, tabTooltip } from "./file-tab-menu-model.mjs";
+import { fileViewerMenuItems, fileTabsToRight, insertFileTab, reorderFileTab, tabRelativePath } from "./file-tab-menu-model.mjs";
+import { SourceFileTabs } from "./source-file-tabs.jsx"; // W12c files-tabbar
 import { fileContextMenu, multiFileContextMenu, fileCopyChoices, fileLinkLabel } from "./file-context-menu-model.mjs";
 import { CurrentSessionIdContext, useFileGone, inMultiSelection, openWhenChecked } from "./file-gone-menu.mjs"; // R3-files FT-05
-import { stableIds, tabOverflowLayout } from "./file-tab-overflow-model.mjs";
 import { SourceSessionFileViewer, FILE_VIEWER_LABELS } from "./source-file-viewer.jsx";
 import { CONTEXT_MENU_ALIGN_OFFSET, CONTEXT_MENU_SIDE_OFFSET } from "./menu-model.mjs";
-import { menuTriggerProps } from "./source-menu.jsx";
 import { SourceTaskEvent, SourceTaskEventRow } from "./source-task-event.jsx";
 import { workflowTaskEvent } from "./task-event-model.mjs";
 import { useSourcePointerResize } from "./use-pointer-resize.js";
@@ -150,7 +148,7 @@ import { formatTokenCount } from "./usage-cost-model.mjs";
 // Source chain and deliberate Codex adaptations: analysis/source-session-batch1.md.
 const desktopCall = (action, params) =>
   window.desktop?.call(action, params) ??
-  Promise.reject(new Error(t("Open OpenClaude Desktop to connect to DeepSeek.")));
+  Promise.reject(new Error(t("Open Agentic Studio to connect to DeepSeek.")));
 const basename = (path = "") =>
   path.split(/[\\/]/).filter(Boolean).at(-1) || t("Files");
 const textOf = (value) =>
@@ -910,12 +908,12 @@ export function SourceMessage({ isInterrupting = false, item, agentContext = nul
   if (computerUseAction(item))
     return <SourceComputerUseStep item={item} state={commandRowState(item, pendingApprovalItemIds.has(item.id))} Step={SourceStep} stepProps={stepDefaults} />;
   // `present` (the DeepSeek core's deliverables): file cards instead of a tool row.
-  // mark_chapter (OpenClaude Desktop's agent tools): the chapter heading, lifted out of the tool rows (cd5a31703 d2);
+  // mark_chapter (Agentic Studio's agent tools): the chapter heading, lifted out of the tool rows (cd5a31703 d2);
   // wX/CX (source-chapters.jsx): hidden or renamed from the Session chapters rail, renamed in place on double-click.
   const chapter = chapterOf(item);
   if (chapter) return <SourceClaudeChapter sessionId={sessionKey} id={chapter.id} title={chapter.title} itemId={item.id} />;
   if (itemDeliverables(item)) return <SourceDeliverables item={item} sessionKey={sessionKey} failed={item.status === "failed" || item.success === false} />;
-  // R4e-findings (toolcards-18): a finished ReportFindings call (OpenClaude Desktop's agent tools) is the 2.42304.0
+  // R4e-findings (toolcards-18): a finished ReportFindings call (Agentic Studio's agent tools) is the 2.42304.0
   // findings card (c96d752d0 X$ / h0e, source-findings-card.jsx); its findings also drive the Changes pane's findings bar.
   // An input the card cannot read stays the generic tool row below (X$'s fallback).
   if (reportFindingsCardTool(item))
@@ -1552,202 +1550,9 @@ function SourceTree({ children, busy, filterInputSelector, selectionStore, activ
 // R3-files FT-14: the tree and its rows, exported for SSR tests (tests/file-tree-current.test.mjs).
 export { SourceTree as SourceFileTree, SourceTreeNode as SourceFileTreeNode };
 
-// Files pane tab (2.2553.1 readable/panes-tabs-current.js:333-491 he; model
-// panes-tile-current.js:6656-6710 ce/le). Local adaptations: no Base UI Tabs /
-// ContextMenu primitives (the local roving keys, SourceTooltip and
-// SourceMenu stand in); pointer drag reorder is use-tab-drag-reorder.mjs. data-vtb-id is the strip
-// measure's key (_e); an overflowed tab stays laid out but invisible, a compact
-// one drops its close button and label mask (he :364-372, :463-466).
-function SourceFileTab({ file, cwd, selected, tabIndex, solo, posinset, setsize, hintId, moveHintId, overflowed = false, compact = false, fileMenu = null, onSelect, onClose, onCloseOthers, onCloseRight, onCloseAll, onKeep, onKeyDown, onPointerDown }) {
-  const root = useRef(null), tabRef = useRef(null), labelRef = useRef(null), returnFocus = useRef(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  // he N/F/ie: a pointer-down on the tab hides its tooltip until the pointer leaves the tab.
-  const [pressed, setPressed] = useState(false);
-  const [clipped, setClipped] = useState(false);
-  const label = basename(file.path), detail = tabDetail(file.path, cwd), preview = file.preview === true;
-  // Be (clipped): the label span overflows its max-w-[140px] box.
-  useLayoutEffect(() => {
-    const node = labelRef.current;
-    if (!node) return undefined;
-    const measure = () => setClipped(node.scrollWidth > node.clientWidth);
-    measure();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    observer?.observe(node);
-    return () => observer?.disconnect();
-  }, [label, preview]);
-  const tooltip = tabTooltip({ label, detail, clipped, suppressed: menuOpen || pressed });
-  const fileEntries = menuOpen && fileMenu ? fileMenu.entries(file.path, { surface: "file_tab", unavailable: file.unavailable }) : null;
-  const actions = { keep: () => onKeep(file.path), close: () => onClose(file.path), "close-others": () => onCloseOthers(file.path), "close-right": () => onCloseRight(file.path), "close-all": () => onCloseAll() };
-  // Base UI returns focus to where it was before the context menu opened; a
-  // closed tab hands it to the tab that is selected afterwards.
-  const restoreTarget = () => {
-    const previous = returnFocus.current;
-    if (previous?.isConnected && previous !== previous.ownerDocument.body) return previous;
-    return tabRef.current?.isConnected ? tabRef.current
-      : root.current?.ownerDocument.querySelector('.source-file-tabs [role="tab"][aria-selected="true"]') ?? null;
-  };
-  return (
-    <div
-      ref={root}
-      role="presentation"
-      className="source-file-tab"
-      data-vtb-id={file.path}
-      data-file-path={file.path}
-      data-preview={preview || undefined}
-      data-deleted={file.unavailable === "missing" || undefined}
-      data-selected={selected || undefined}
-      data-compact={compact || undefined}
-      data-overflowed={overflowed || undefined}
-      data-popup-open={menuOpen || undefined}
-      onMouseDown={(event) => {
-        // _e/Z: a secondary (or macOS Control-) press never moves focus; a middle press is claimed for close.
-        if (event.button === 2 || event.button === 1 || (event.button === 0 && event.ctrlKey && /Mac/i.test(navigator.platform ?? ""))) event.preventDefault();
-      }}
-      // Z (:309-314, he onMouseUp :359): a middle-button mouseup on a closable tab is claimed too.
-      onMouseUp={(event) => {
-        if (event.button === 1) event.preventDefault();
-      }}
-      onAuxClick={(event) => {
-        if (event.button === 1) {
-          event.preventDefault();
-          onClose(file.path);
-        }
-      }}
-      onDoubleClick={preview ? () => onKeep(file.path) : undefined}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        returnFocus.current = event.currentTarget.ownerDocument.activeElement;
-        setMenuOpen(true);
-      }}
-      onPointerDown={overflowed ? undefined : onPointerDown}
-      onPointerLeave={() => setPressed(false)}
-    >
-      <span aria-hidden="true" className="source-file-tab-bg" />
-      <SourceTooltip content={tooltip.content} detail={tooltip.detail} side="bottom" align="start" delay={700} hoverable={false}>
-        <div
-          ref={tabRef}
-          role="tab"
-          aria-selected={selected}
-          aria-posinset={posinset}
-          aria-setsize={setsize}
-          aria-describedby={[hintId, moveHintId].filter(Boolean).join(" ") || undefined}
-          aria-disabled={overflowed || undefined}
-          tabIndex={tabIndex}
-          onPointerDown={() => setPressed(true)}
-          onClick={() => onSelect(file.path)}
-          onKeyDown={(event) => {
-            // Base UI useButton (nativeButton:false): Enter/Space activate the div tab.
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              onSelect(file.path);
-              return;
-            }
-            onKeyDown(event, file.path);
-          }}
-        >
-          <span ref={labelRef} className="source-file-tab-label" data-vtb-label="" data-clipped={(clipped && !compact) || undefined}>
-            <span>
-              {label}
-              {preview && <span className="source-sr-only">, {FILE_TAB_LABELS.previewTabHint}</span>}
-              {file.unavailable === "missing" && <span className="source-sr-only">, {FILE_TAB_LABELS.deletedTabHint}</span>}
-            </span>
-          </span>
-        </div>
-      </SourceTooltip>
-      {/* pe: pointer-only close; keyboard users close with Delete/Backspace. A compact tab has none. */}
-      {!compact && <button
-        type="button"
-        tabIndex={-1}
-        aria-hidden="true"
-        aria-label={FILE_TAB_LABELS.closeTab}
-        className="source-file-tab-close"
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => onClose(file.path)}
-      >
-        <Icon name="X" size={12} />
-      </button>}
-      {menuOpen && (
-        <SourceMenu.Popup
-          anchor={root.current}
-          trigger={null}
-          side="bottom"
-          align="start"
-          dataCds="ContextMenu"
-          layer="contextmenu"
-          contextMenuGuard="always"
-          finalFocus={restoreTarget}
-          onClose={(reason) => {
-            setMenuOpen(false);
-            if (reason === "escape-key") restoreTarget()?.focus({ preventScroll: true });
-          }}
-        >
-          {/* he popup (:470-485): renderTabMenuItems Ce — the l_ file items
-              (panes-tile-current.js:6809-6862) — then a separator before the
-              Keep open / Close items. */}
-          {fileEntries?.length > 0 && <>
-            <SourceFileMenuEntries entries={fileEntries} onSelect={(item) => fileMenu.select(item, file.path)} />
-            <SourceMenu.Separator />
-          </>}
-          {tabMenuItems({ preview, solo, hasTabsToRight: posinset < setsize }).map((item) => (
-            <SourceMenu.Item key={item.action} onClick={actions[item.action]}>
-              {item.label}
-            </SourceMenu.Item>
-          ))}
-        </SourceMenu.Popup>
-      )}
-    </div>
-  );
-}
-
-// K/q (panes-tabs-current.js:68-178): the ghost icon-only CaretDown "More
-// files" trigger (te tooltip) and a menu (side bottom, align end) of the hidden
-// tabs: the basename (italic for a preview, sr-only ", preview"), the folder as
-// a caption, a pointer-only X "Close file", and ArrowRight closes the
-// highlighted row (sr-only "press right arrow to close").
-const EMPTY_STRIP = Object.freeze({ hiddenIds: [], compactIds: [], overflowing: false });
 // Re-opening a restored tab makes it an ordinary open tab (a later "missing" read shows the deleted card).
 const withoutRestored = ({ restored, ...file }) => file;
 const TREE_TOGGLE_SHORTCUT = "cmd+shift+y";
-function SourceFileTabOverflow({ tabs, cwd, onActivate, onClose }) {
-  const [open, setOpen] = useState(null);
-  const button = useRef(null);
-  const hintId = useId();
-  return <>
-    <SourceTooltip content={FILE_TAB_LABELS.moreTabs} hoverable={false}>
-      <SourceSettingsButton ref={button} variant="ghost" iconOnly icon="CaretDown" iconSize="auto" aria-label={FILE_TAB_LABELS.moreTabs}
-        className="source-file-tabs-more" {...menuTriggerProps({ open: !!open, onOpen: (entry) => setOpen(entry) })}
-        onClick={() => setOpen((value) => (value ? null : "click"))} />
-    </SourceTooltip>
-    {open && <SourceMenu.Popup anchor={button.current} side="bottom" align="end" label={FILE_TAB_LABELS.moreTabs} contextMenuGuard="always"
-      initialHighlight={open === "first" || open === "last" ? open : undefined} onClose={() => setOpen(null)}>
-      <span id={hintId} className="source-sr-only">{FILE_TAB_LABELS.closeTabHint}</span>
-      {tabs.map((file) => {
-        const label = basename(file.path), detail = tabDetail(file.path, cwd), preview = file.preview === true;
-        return <SourceMenu.Item key={file.path} aria-describedby={hintId} className="source-file-overflow-row" data-file-path={file.path}
-          onClick={() => onActivate(file.path)}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowRight") return;
-            event.preventDefault();
-            event.stopPropagation();
-            onClose(file.path);
-          }}
-          trailing={<span aria-hidden="true" title={FILE_TAB_LABELS.closeTab} className="source-file-overflow-close"
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => { event.stopPropagation(); onClose(file.path); }}>
-            <Icon name="X" size={12} />
-          </span>}>
-          <span className="source-file-overflow-copy">
-            <span className="source-file-overflow-label" data-deleted={file.unavailable === "missing" || undefined} data-preview={preview || undefined} title={label}>
-              {label}{preview && <span className="source-sr-only">, {FILE_TAB_LABELS.previewTabHint}</span>}
-              {file.unavailable === "missing" && <span className="source-sr-only">, {FILE_TAB_LABELS.deletedTabHint}</span>}
-            </span>
-            {detail !== undefined && <span className="source-file-overflow-detail" title={detail}>{detail}</span>}
-          </span>
-        </SourceMenu.Item>;
-      })}
-    </SourceMenu.Popup>}
-  </>;
-}
 
 export function SourceFilePanel(props) {
   // R3-files FT-05: the session id context (c9b8e0296) the gone hook reads, as the official session pane provides it.
@@ -1940,77 +1745,6 @@ function FilePane({
   const closeFocus = useRef(null);
   const mounted = useRef(true);
   const pane = useRef(null);
-  const closeHintId = useId(), moveHintId = useId();
-  // Tab strip overflow (_e, panes-tabs-current.js:503-680; pure model in
-  // file-tab-overflow-model.mjs): hidden tabs stay laid out but invisible and
-  // are listed in "More files"; the strip scrolls so the active tab shows.
-  const tabBar = useRef(null), tabList = useRef(null), reorderFocus = useRef(null);
-  // Drag a file tab to a new slot (panes-tabs-current.js Oe, onReorder :6782); Ctrl/⌘+Shift+←/→ stays the keyboard
-  // path. The strip shows the drag's order live and commits it on release.
-  const fileTabDrag = useTabDragReorder({ stripRef: tabList, itemSelector: "[data-vtb-id]", idOf: (node) => node.dataset.vtbId,
-    onReorder: (path, toIndex) => setFileTabs((files) => moveToIndex(files, path, toIndex, (file) => file.path)) });
-  const [strip, setStrip] = useState(EMPTY_STRIP);
-  useLayoutEffect(() => {
-    const list = tabList.current, root = tabBar.current;
-    if (!list || tab !== "files") {
-      setStrip((previous) => (previous === EMPTY_STRIP ? previous : EMPTY_STRIP));
-      return undefined;
-    }
-    const measure = () => {
-      if (!list.isConnected) return;
-      const nodes = [...list.querySelectorAll("[data-vtb-id]")];
-      const tabs = nodes.map((node) => {
-        const label = node.querySelector("[data-vtb-label]");
-        return { id: node.dataset.vtbId, start: node.offsetLeft - 4, end: node.offsetLeft - 4 + node.offsetWidth,
-          compact: node.hasAttribute("data-compact"), clipped: !!label && label.scrollWidth > label.clientWidth + 1 };
-      });
-      let overflowWidth = 0, compactSlack = 0;
-      const button = root?.querySelector(":scope > [data-vtb-overflow]");
-      const win = list.ownerDocument.defaultView;
-      if (root && button) overflowWidth = Math.floor(button.getBoundingClientRect().width) + (parseFloat(win?.getComputedStyle(root).columnGap ?? "") || 0);
-      const compactCount = tabs.filter((value) => value.compact).length;
-      if (root && compactCount > 0) {
-        // The free width at the end of the bar, shared by the compact tabs (:589-601).
-        const box = root.getBoundingClientRect();
-        let right = box.left;
-        for (const child of root.children) {
-          const rect = child.getBoundingClientRect();
-          if (rect.width > 0) right = Math.max(right, child === list ? rect.right - 4 : rect.right);
-        }
-        compactSlack = Math.max(0, box.right - right) / compactCount;
-      }
-      const layout = tabOverflowLayout({ tabs, clientWidth: list.clientWidth, scrollWidth: list.scrollWidth, scrollLeft: list.scrollLeft,
-        overflowWidth, activeId: activePath, compactSlack });
-      if (Math.abs(list.scrollLeft - layout.scrollLeft) > 1) list.scrollLeft = layout.scrollLeft;
-      setStrip((previous) => {
-        const hiddenIds = stableIds(previous.hiddenIds, layout.hiddenIds), compactIds = stableIds(previous.compactIds, layout.compactIds);
-        return hiddenIds === previous.hiddenIds && compactIds === previous.compactIds && previous.overflowing === layout.overflowing
-          ? previous : { hiddenIds, compactIds, overflowing: layout.overflowing };
-      });
-    };
-    measure();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    if (observer) {
-      observer.observe(list);
-      if (root) observer.observe(root);
-      for (const node of list.querySelectorAll("[data-vtb-id]")) observer.observe(node);
-    }
-    list.addEventListener("scroll", measure, { passive: true });
-    return () => { observer?.disconnect(); list.removeEventListener("scroll", measure); };
-  }, [fileTabs, activePath, tab]);
-  // _e (:640-663): a focused tab that becomes hidden hands focus to the active
-  // tab; a reordered tab keeps focus.
-  useLayoutEffect(() => {
-    const list = tabList.current;
-    if (!list) return;
-    const focusTab = (path) => [...list.querySelectorAll("[data-vtb-id]")].find((node) => node.dataset.vtbId === path)?.querySelector('[role="tab"]');
-    const moved = reorderFocus.current;
-    reorderFocus.current = null;
-    if (moved) { const node = focusTab(moved); if (node && node.ownerDocument.activeElement !== node) node.focus({ preventScroll: true }); return; }
-    const active = list.ownerDocument.activeElement;
-    if (strip.hiddenIds.some((path) => focusTab(path)?.contains(active))) focusTab(activePath)?.focus({ preventScroll: true });
-  }, [strip.hiddenIds, fileTabs]); // eslint-disable-line react-hooks/exhaustive-deps
-  const hiddenTabs = useMemo(() => fileTabs.filter((file) => strip.hiddenIds.includes(file.path)), [fileTabs, strip.hiddenIds]);
   const activeTab = fileTabs.find((file) => file.path === activePath);
   // The file view (fileView, panes-tile-current.js:6328-6352): the active tab,
   // whatever its body state (loading, text or an unavailable card).
@@ -2178,11 +1912,11 @@ function FilePane({
     if (!request || tab !== "files") return;
     closeFocus.current = null;
     const tabs = [...(pane.current?.querySelectorAll('[role="tab"]') || [])];
-    const visible = (node) => node && !node.disabled && node.getClientRects().length > 0 && !node.closest("[hidden], [inert], [data-overflowed]");
+    const visible = (node) => node && !node.disabled && node.getClientRects().length > 0 && !node.closest("[hidden], [inert], [data-vtb-hidden]");
     const browserInput = [...(pane.current?.querySelectorAll(`.source-files-tree input[aria-label="${t("Filter files")}"]`) || [])].find(visible);
     const treeButton = [...(pane.current?.querySelectorAll(".source-files-tree button:not(:disabled)") || [])].find(visible);
     const target =
-      tabs.find((node) => visible(node) && node.closest(".source-file-tab")?.dataset.filePath === request.path) ||
+      tabs.find((node) => visible(node) && node.closest("[data-view-tab-bar] [data-vtb-id]")?.dataset.vtbId === request.path) ||
       tabs.find((node) => visible(node) && node.getAttribute("aria-selected") === "true") ||
       browserInput || treeButton ||
       pane.current?.querySelector(`button[aria-label="${t("Show file tree")}"]`);
@@ -2494,8 +2228,8 @@ function FilePane({
       ? (remaining[Math.min(index, remaining.length - 1)]?.path ?? null)
       : activePath);
     const rows = [
-      ...(pane.current?.querySelectorAll(".source-file-tab") || []),
-    ].filter((node) => closing.has(node.dataset.filePath));
+      ...(pane.current?.querySelectorAll("[data-view-tab-bar] [data-vtb-id]") || []),
+    ].filter((node) => closing.has(node.dataset.vtbId));
     if (rows.some((row) => row.contains(row.ownerDocument.activeElement)))
       closeFocus.current = { path: nextPath };
     setFileTabs((files) => files.filter((file) => !closing.has(file.path)));
@@ -2673,102 +2407,16 @@ function FilePane({
           </SourceCoachmark>
         )}
         {tab === "files" && fileTabs.length > 0 ? (
-          // Xd tab list (panes-tabs-current.js:1128-1195): the data-view-tab-bar
-          // root holds the tablist (a 700ms tooltip provider ne around the
-          // tabs, then the end spacer shown while overflowing), the sr-only
-          // delete and move hints every tab is described by, and the
-          // [data-vtb-overflow] "More files" menu while tabs are hidden.
-          <div ref={tabBar} className="source-file-tabbar" data-view-tab-bar="">
-          <div
-            ref={tabList}
-            className="source-file-tabs"
-            role="tablist"
-            aria-label={t("Open files")}
-          >
-            <SourceTooltipGroup delay={700}>
-              {fileTabDrag.order(fileTabs, (file) => file.path).map((file, index) => (
-                <SourceFileTab
-                  key={file.path}
-                  onPointerDown={(event) => fileTabDrag.onPointerDown(file.path, event)}
-                  file={file}
-                  cwd={cwd}
-                  selected={activePath === file.path}
-                  tabIndex={
-                    activePath === file.path ||
-                    (!activePath && fileTabs[0].path === file.path)
-                      ? 0
-                      : -1
-                  }
-                  solo={fileTabs.length === 1}
-                  posinset={index + 1}
-                  setsize={fileTabs.length}
-                  hintId={closeHintId}
-                  moveHintId={moveHintId}
-                  overflowed={strip.hiddenIds.includes(file.path)}
-                  compact={activePath !== file.path && strip.compactIds.includes(file.path)}
-                  fileMenu={fileMenu}
-                  onSelect={selectFile}
-                  onClose={closeFile}
-                  onKeep={keepFile}
-                  onCloseOthers={(path) => closeFiles(fileTabs.filter((value) => value.path !== path).map((value) => value.path), path)}
-                  onCloseRight={(path) => closeFiles(fileTabsToRight(fileTabs, path))}
-                  onCloseAll={() => closeFiles(fileTabs.map((value) => value.path), null)}
-                  onKeyDown={(event, path) => {
-                    // ge (:275-302): Control (or Meta) + Shift + ArrowLeft/Right
-                    // moves the tab one slot (onReorder, panes-tile-current.js:6779).
-                    if (event.shiftKey && (event.ctrlKey || event.metaKey) && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-                      event.preventDefault();
-                      reorderFocus.current = path;
-                      setFileTabs((files) => moveFileTab(files, path, event.key === "ArrowLeft" ? -1 : 1, strip.hiddenIds));
-                      return;
-                    }
-                    // ge (:275-302): Delete/Backspace close the closable tab.
-                    if (event.key === "Delete" || event.key === "Backspace") {
-                      event.preventDefault();
-                      closeFile(path);
-                      return;
-                    }
-                    // Roving focus skips the tabs hidden behind "More files"
-                    // (they are disabled Base UI tabs, he :393-397).
-                    const reachable = fileTabs.filter((tab) => tab.path === path || !strip.hiddenIds.includes(tab.path));
-                    const index = reachable.findIndex(
-                      (tab) => tab.path === path,
-                    );
-                    const next =
-                      event.key === "ArrowRight"
-                        ? (index + 1) % reachable.length
-                        : event.key === "ArrowLeft"
-                          ? (index - 1 + reachable.length) % reachable.length
-                          : event.key === "Home"
-                            ? 0
-                            : event.key === "End"
-                              ? reachable.length - 1
-                              : null;
-                    if (next !== null) {
-                      event.preventDefault();
-                      const target = reachable[next].path;
-                      selectFile(target);
-                      [...event.currentTarget.closest('[role="tablist"]').querySelectorAll("[data-vtb-id]")]
-                        .find((node) => node.dataset.vtbId === target)?.querySelector('[role="tab"]')?.focus();
-                    }
-                  }}
-                />
-              ))}
-            </SourceTooltipGroup>
-            <span aria-hidden="true" className="source-file-tabs-spacer" hidden={!strip.overflowing} />
-          </div>
-          <span id={closeHintId} className="source-sr-only">
-            {FILE_TAB_LABELS.closeTabDeleteHint}
-          </span>
-          <span id={moveHintId} className="source-sr-only">
-            {FILE_TAB_LABELS.moveTabHint}
-          </span>
-          {hiddenTabs.length > 0 && (
-            <span data-vtb-overflow="" className="source-file-tabs-overflow">
-              <SourceFileTabOverflow tabs={hiddenTabs} cwd={cwd} onActivate={selectFile} onClose={closeFile} />
-            </span>
-          )}
-          </div>
+          // W12c files-tabbar: cccc2cf0a ND `u(ey,{…})` (source-file-tabs.jsx) — the ViewTabBar with the pane's file
+          // actions: c03935b01 activateFileTab / keepFileTab / closeFileTab / closeOtherFileTabs / closeFileTabsToRight /
+          // closeAllFileTabs / reorderFileTab.
+          <SourceFileTabs tabs={fileTabs} cwd={cwd} activePath={activePath} previewTabs={fileViewSettings.previewTabs} fileMenu={fileMenu}
+            onActivate={selectFile} onKeep={keepFile} onClose={closeFile}
+            onCloseOthers={(path) => closeFiles(fileTabs.filter((value) => value.path !== path).map((value) => value.path), path)}
+            onCloseToRight={(path) => closeFiles(fileTabsToRight(fileTabs, path))}
+            onCloseAll={() => closeFiles(fileTabs.map((value) => value.path), null)}
+            onReorder={(path, toIndex) => setFileTabs((files) => reorderFileTab(files, path, toIndex))}
+            onFocusFile={(path) => setFileFocusRequest({ path, seq: opened.current.seq })} />
         ) : tab === "changes" && (diffScopeControl || diffListAvailable) ? (
           // dh (panes-tile-current.js:3640-3690): while uh, the ghost iconOnly
           // ListBullet "Show files"/"Hide files" (-ml-[4px], pressed while shown;

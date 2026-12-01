@@ -169,8 +169,8 @@ export default {
   'This will archive {count} sessions older than a week. Pinned sessions aren’t affected.': '将归档 {count} 个一周前的会话。已置顶的会话不受影响。',
   'Archive all': '全部归档',
   'Remove older sessions?': '移除较早的会话？',
-  'This will remove {count} session older than a week from OpenClaude Desktop. Pinned sessions aren’t affected. Their history stays in DeepSeek Harness.': '将从 OpenClaude Desktop 中移除 {count} 个一周前的会话。已置顶的会话不受影响。其历史记录仍保留在 DeepSeek Harness 中。',
-  'This will remove {count} sessions older than a week from OpenClaude Desktop. Pinned sessions aren’t affected. Their history stays in DeepSeek Harness.': '将从 OpenClaude Desktop 中移除 {count} 个一周前的会话。已置顶的会话不受影响。其历史记录仍保留在 DeepSeek Harness 中。',
+  'This will remove {count} session older than a week from Agentic Studio. Pinned sessions aren’t affected. Their history stays in DeepSeek Harness.': '将从 Agentic Studio 中移除 {count} 个一周前的会话。已置顶的会话不受影响。其历史记录仍保留在 DeepSeek Harness 中。',
+  'This will remove {count} sessions older than a week from Agentic Studio. Pinned sessions aren’t affected. Their history stays in DeepSeek Harness.': '将从 Agentic Studio 中移除 {count} 个一周前的会话。已置顶的会话不受影响。其历史记录仍保留在 DeepSeek Harness 中。',
   'Remove all': '全部移除',
   'Delete older sessions?': '删除较早的会话？',
   'This will permanently delete {count} session older than a week. Pinned sessions aren’t affected. This can’t be undone.': '将永久删除 {count} 个一周前的会话。已置顶的会话不受影响。此操作无法撤销。',
@@ -232,6 +232,11 @@ export default {
   'The selected model doesn’t support image input.': '所选模型不支持图像输入。',
   'Removed {count} image — this session allows up to {max}.': '已移除 {count} 张图像，此会话最多允许 {max} 张。',
   'Removed {count} images — this session allows up to {max}.': '已移除 {count} 张图像，此会话最多允许 {max} 张。',
+  // V3-w13-chatfn-attachments (R9): the Chat image budget (shared-7 Cv over shared-78 gv; 100 images, warn at 80).
+  'This chat has reached the {max}-image limit (including PDF pages). Start a new chat to add more.': '此聊天已达到 {max} 张图片的上限（包括 PDF 页面）。请开始新聊天以添加更多。',
+  'This chat has {count} of {max} images (including PDF pages). Consider starting a new chat.': '此聊天已有 {count}/{max} 张图片（包括 PDF 页面）。建议开始新聊天。',
+  'This chat has {max} or more images. If new images don’t send, start a new chat.': '此聊天已有 {max} 张或更多图片。如果新图片无法发送，请开始新聊天。',
+  'This chat has {count} of {max} images. Consider starting a new chat.': '此聊天已有 {count}/{max} 张图片。建议开始新聊天。',
   'Mention actions': '提及操作',
   'Absolute path': '绝对路径',
   'Relative path': '相对路径',
@@ -344,7 +349,7 @@ export default {
   "Connect {core} first.": "请先连接 {core}。",
   // Round 3: 'Resume a session' (/resume).
   'Resume a session': '恢复会话',
-  'Continue a DeepSeek session from this computer, including ones started outside OpenClaude Desktop': '继续此电脑上的 DeepSeek 会话，包括在 OpenClaude Desktop 之外开始的会话',
+  'Continue a DeepSeek session from this computer, including ones started outside Agentic Studio': '继续此电脑上的 DeepSeek 会话，包括在 Agentic Studio 之外开始的会话',
   'Sessions {core} keeps on this Mac, including ones you started in its own app or terminal.': '{core} 在这台 Mac 上保存的会话，包括你在它自己的应用或终端中开始的会话。',
   'Search sessions': '搜索会话',
   'Search by title or folder': '按标题或文件夹搜索',
@@ -529,6 +534,8 @@ export default {
   "A session in this folder is waiting on you": "此文件夹中有会话在等你处理",
   "Create and group by folder": "创建并按文件夹分组",
   "Creating it switches the list to Group by Folder.": "创建后，列表会切换为“按文件夹分组”。",
+  // E81 (4.16336.0 shared-22 Kk HJ): the Code list's Show › Side chats toggle (upstream zh-CN sidebar.mjs).
+  "Side chats": "侧聊",
   // R4g-composer (CP4, X7-10): the Code composer's quote tile badge (2.42304.0 c0fbbe82d Ri `Xe`, pkFB4TVgKb).
   "Excerpt": "摘录",
   // R4g-composer end.

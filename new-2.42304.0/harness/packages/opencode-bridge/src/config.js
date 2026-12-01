@@ -22,7 +22,7 @@ import path from 'node:path'
 import { pluginSource, PLUGIN_FILE } from './plugin.js'
 import { shellWrapper } from './sandbox.js'
 import { coreSettingsConfig } from './core-settings.js'
-import { appToolsServer, opencodeAppToolsEntry } from './app-tools.js'
+import { appToolsServer, opencodeAppToolsEntry, devtoolsServer, devtoolsEnv, opencodeDevtoolsEntry } from './app-tools.js'
 
 const ROUTE = /^[a-z0-9][a-z0-9-]{0,31}$/
 const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -72,8 +72,7 @@ export function providerOverlay(providers, env = process.env) {
   return out
 }
 
-/** A Codex-style oauth table ({client_id, client_secret?, scope?}, or camelCase) → OpenCode's, or null without a client id. */
-function oauthOf(value) {
+/** A Codex-style oauth table ({client_id, client_secret?, scope?}, or camelCase) → OpenCode's, or null without a client id. */function oauthOf(value) {
   const clientId = String(value.client_id ?? value.clientId ?? '').trim()
   if (!clientId) return null
   const secret = String(value.client_secret ?? value.clientSecret ?? '').trim()
@@ -187,6 +186,24 @@ export function agentShell({ configShell, envShell, pathList, exclude } = {}) {
 /** `{env:NAME}` substitution in a config string (OpenCode's ConfigVariable), unknown names → ''. */
 const substituteEnv = (value, env) => (typeof value === 'string' ? value.replace(/\{env:([^}]+)\}/g, (_, name) => env[name] ?? '') : value)
 
+/**
+ * Plain chat's primary agent. `agent` is the legacy key 1.x and 2.x both read (measured on 2.2.6: its deny rules land
+ * last in the effective permissions). `tools: {"*": false}` also keeps every tool definition out of the model request
+ * on 1.x, while permissions cover 2.x's tool filtering. No prompt: the agent answers as the provider's default chat.
+ */
+export const PLAIN_AGENT = 'code-desktop-chat'
+export function plainAgentConfig() {
+  return {
+    [PLAIN_AGENT]: {
+      description: 'Plain chat. OpenClaude Desktop sends messages and reads the answer; no tools are used.',
+      mode: 'primary',
+      permission: { '*': 'deny' },
+      tools: { '*': false },
+    },
+  }
+}
+
+
 function merge(target, source) {
   if (!isRecord(target) || !isRecord(source)) return source
   const out = { ...target }
@@ -195,13 +212,14 @@ function merge(target, source) {
 }
 
 export class BridgeConfig {
-  /** @param {{ flavor: any, stateDir: string, env?: Record<string, string | undefined> }} options */
-  constructor({ flavor, stateDir, env = process.env, platform = process.platform }) {
+  /** @param {{ flavor: any, stateDir: string, env?: Record<string, string | undefined>, platform?: string, plainChat?: boolean }} options */
+  constructor({ flavor, stateDir, env = process.env, platform = process.platform, plainChat = false }) {
     this.flavor = flavor
     // Windows has no Seatbelt: no shell wrapper there (sandbox.js), the agent runs its own shell as it would anyway.
     this.platform = platform
     this.stateDir = stateDir
     this.env = env
+    this.plainChat = plainChat === true
     // The workflow runner's own bridge (CODE_DESKTOP_WORKFLOW_RUNNER=1, app/electron/workflow-service.cjs) shares this
     // state folder: it writes its generated config (without the code_desktop tools server, which workflow agents never
     // get) to a folder of its own, so the app bridge's overlay — read again by every new folder's instance — keeps it.
@@ -307,8 +325,12 @@ export class BridgeConfig {
     const servers = { ...mcp.servers }
     for (const name of mcp.disabled) if (!servers[name]) servers[name] = { enabled: false }
     // OpenClaude Desktop's own tools (app-tools.js): one server for every session, each call naming its app thread.
-    const appTools = appToolsServer(this.env)
+    // Plain chat never registers it, even when the app offers its socket: no tool definitions, no tool calls.
+    const appTools = this.plainChat ? null : appToolsServer(this.env)
     if (appTools && !mcp.disabled.includes(appTools.name)) servers[appTools.name] = opencodeAppToolsEntry(appTools)
+    // The chrome-devtools server beside it (app-tools.js devtoolsServer), on the app's preview tabs.
+    const devtools = appTools ? devtoolsServer(this.env) : null
+    if (devtools && !mcp.disabled.includes(devtools.name)) servers[devtools.name] = opencodeDevtoolsEntry(devtools)
     // MiMo's mcp.<name>.sampling, merged over the connector's own entry (the overlay is the highest config layer).
     if (this.flavor.id === 'mimo') for (const [name, policy] of Object.entries(mcp.sampling ?? {})) servers[name] = { ...(servers[name] ?? {}), sampling: policy }
     // OpenCode reads `shell` from config before $SHELL (a user's own `shell` would bypass the
@@ -320,6 +342,16 @@ export class BridgeConfig {
     // is the highest-precedence config layer, so it wins over the user's files.
     // Windows: no wrapper, so no `shell` override either (the user's own config, else OpenCode's Windows default).
     let config = { autoupdate: false, share: 'manual', ...(this.flavor.id === 'opencode' && this.platform !== 'win32' ? { shell: this.shellPath } : {}) }
+    // OpenCode's built-in in-app browser namespace (browser.*) expects OpenCode's own desktop client; this app
+    // is not it, so those tools stay "[browser.disconnected]" and the model wastes a turn on them. The native
+    // browser here is the Preview pane, driven by the code_desktop preview tools, so the namespace is turned off.
+    if (this.flavor.id === 'opencode') config.tools = { ...(isRecord(config.tools) ? config.tools : {}), browser: false }
+    // Plain chat's own primary agent: tool-free by config (not by prompt), so a model request carries no definitions
+    // and no permission cards. Every other layer (providers, keys, instructions) still applies.
+    if (this.plainChat) {
+      config.default_agent = PLAIN_AGENT
+      config.agent = plainAgentConfig()
+    }
     const provider = providerOverlay(this.providers(), this.env)
     if (Object.keys(provider).length) config.provider = provider
     if (Object.keys(servers).length) config.mcp = servers
@@ -356,6 +388,8 @@ export class BridgeConfig {
       CODE_DESKTOP_OPENCODE_STATE: this.stateDir,
       ...(shell ? { SHELL: shell } : {}),
       ...appTools,
+      // The chrome-devtools server's {env:…} endpoint (app-tools.js devtoolsServer), with the same environment.
+      ...(appToolsServer(this.env) ? devtoolsEnv(devtoolsServer(this.env)) : {}),
     }
   }
 

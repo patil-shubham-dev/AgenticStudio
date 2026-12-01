@@ -10,6 +10,7 @@ import {sessionsPageBulkMenuEnabled} from './generated/code-current/sessions-pag
 import {useStartIntl} from './source-code-start-adapters.jsx';
 import {useSessionsSelection,SessionsMoreButton,SessionsActionsRail} from './source-sessions-primitives.jsx';
 import {sessionPageRows,sessionPageHref,sessionIdFromPageHref} from './sessions-page-model.mjs';
+import {useSideChatRowsShown} from './source-sidebar-sections-adapters.jsx';
 import {menuTriggerProps} from './source-menu.jsx';
 const keyboardEntry=event=>event?.detail===0?'first':undefined;
 import {readSessionsPageSearch,rememberSessionsPageSearch} from './sessions-page-search-state.mjs';
@@ -31,6 +32,8 @@ export function SourceSessionsPage({sessions=[],state={},metadata={},repoIdentit
   initialSurface='code',scopeKey='code',historyKey=null,onSurfaceChange,onOpen,onNew,onSessionMenu,menuSessionId,loadFailed=false}) {
   const intl=useStartIntl(),tabsId=useId(),panelId=`${tabsId}-panel`;
   const [surface,setSurface]=useState(initialSurface==='archived'?'archived':'code');
+  // E81: Show › Side chats (shared-11 lf) lists /btw children as rows here too (gd `ra(e.source.data)` reads the same Ff).
+  const sideChatRowsShown=useSideChatRowsShown();
   // gd z/B: what this entry held when it was left; only Back/Forward to the same entry finds one.
   const [heldQuery,setHeldQuery]=useState(()=>readSessionsPageSearch(historyKey,scopeKey));
   const [sortBy,setSortBy]=useState(heldQuery?.sortBy??'type');
@@ -38,7 +41,7 @@ export function SourceSessionsPage({sessions=[],state={},metadata={},repoIdentit
   useEffect(()=>rememberSessionsPageSearch(historyKey,input,sortBy,scopeKey),[historyKey,input,sortBy,scopeKey]);
   useEffect(()=>{const id=setTimeout(()=>setQuery(input.trim()),300);return ()=>clearTimeout(id);},[input]);
   const changeInput=value=>{setInput(value);if(!value.trim())setQuery('');};
-  const rows=useMemo(()=>sessionPageRows(sessions,{surface,query,sortBy,state,metadata,repoIdentities,engine}),[sessions,surface,query,sortBy,state,metadata,repoIdentities,engine]);
+  const rows=useMemo(()=>sessionPageRows(sessions,{surface,query,sortBy,state,metadata,repoIdentities,engine,sideChatRowsShown}),[sessions,surface,query,sortBy,state,metadata,repoIdentities,engine,sideChatRowsShown]);
   const hold=useSessionsPageLoadHold({pending:loading,errored:loadFailed,hasRows:rows.length>0});
   const displayed=hold.held?empty:rows;
   // gd Wt/Gt/J: Code rows are never selectable, so the original hook stays inactive (it still resets on a

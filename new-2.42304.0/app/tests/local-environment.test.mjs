@@ -57,10 +57,10 @@ test('c66c54bc9 i: the field error and the Save gate (managed variables refused,
   assert.equal(validateEnvironmentText('my.key=1'), 'Invalid key "my.key". Use letters, numbers, and underscores only.');
   assert.equal(validateEnvironmentText('__proto__=1'), '"__proto__" can’t be used as a variable name.');
   assert.equal(validateEnvironmentText('path=/bin'), undefined, 'managed keys pass without checkManagedVars');
-  assert.equal(validateEnvironmentText('path=/bin', { checkManagedVars: true }), '"path" is managed by OpenClaude Desktop and cannot be overridden.');
+  assert.equal(validateEnvironmentText('path=/bin', { checkManagedVars: true }), '"path" is managed by Agentic Studio and cannot be overridden.');
   for (const key of ['ANTHROPIC_API_KEY', 'DEEPSEEK_API_KEY', 'CODE_DESKTOP_AGENT_TOOLS_TOKEN', 'electron_run_as_node']) {
     assert.ok(isManagedEnvKey(key), key);
-    assert.match(validateEnvironmentText(`${key}=x`, { checkManagedVars: true }), /is managed by OpenClaude Desktop/);
+    assert.match(validateEnvironmentText(`${key}=x`, { checkManagedVars: true }), /is managed by Agentic Studio/);
   }
   assert.equal(isManagedEnvKey('HTTPS_PROXY'), false);
   assert.equal(validateEnvironmentText('CLAUDE_CONFIG_DIR=/x', { reservedKeys: ['CLAUDE_CONFIG_DIR'] }), '"CLAUDE_CONFIG_DIR" can only be set for all sessions, not for one environment.');
@@ -92,7 +92,7 @@ test('normalizeEnvironment: lenient for a stored file, strict for a save', () =>
   assert.deepEqual(normalizeEnvironment(null), {});
   assert.deepEqual(normalizeEnvironment({ A: '1', PATH: '/x', 'bad key': 'x', B: 2 }), { A: '1' });
   assert.deepEqual(normalizeEnvironment({ A: '1' }, { strict: true }), { A: '1' });
-  assert.throws(() => normalizeEnvironment({ PATH: '/x' }, { strict: true }), /is managed by OpenClaude Desktop/);
+  assert.throws(() => normalizeEnvironment({ PATH: '/x' }, { strict: true }), /is managed by Agentic Studio/);
   assert.throws(() => normalizeEnvironment({ 'a-b': '1' }, { strict: true }), /Invalid key/);
   assert.throws(() => normalizeEnvironment({ A: 1 }, { strict: true }), /Invalid environment variables/);
   assert.throws(() => normalizeEnvironment(['A'], { strict: true }), /Invalid environment variables/);
@@ -125,7 +125,7 @@ test('local-environment.cjs: get/save through the encrypted file; launchEnv leav
   const again = createLocalEnvironment({ file, safeStorage: fakeStorage() });
   assert.deepEqual((await again.run({ op: 'get' })).variables, { NODE_ENV: 'production', MY_PROVIDER_KEY: 'shadow', SECRET: 's3cret' });
   assert.equal((await again.run({ op: 'save', variables: { SECRET: 's3cret', NODE_ENV: 'production', MY_PROVIDER_KEY: 'shadow' } })).changed, false);
-  await assert.rejects(again.run({ op: 'save', variables: { PATH: '/evil' } }), /is managed by OpenClaude Desktop/);
+  await assert.rejects(again.run({ op: 'save', variables: { PATH: '/evil' } }), /is managed by Agentic Studio/);
   await assert.rejects(again.run({ op: 'nope' }), /Unknown local environment operation/);
   // Saving nothing removes the file.
   assert.deepEqual(await again.run({ op: 'save', variables: {} }), { variables: {}, changed: true });
@@ -219,7 +219,7 @@ test('c3f9f1667 Pe/Oe markup: the field, its hint and error, and the footer (SSR
   // A managed key: the error under the field (aria-invalid, described by it) and Save disabled.
   const invalid = form({ loadedText: 'PATH=/bin' });
   assert.match(invalid, /aria-invalid="true"/);
-  assert.match(invalid, /<div class="sle-error" id="[^"]+" role="alert">.*<span>&quot;PATH&quot; is managed by OpenClaude Desktop and cannot be overridden\.<\/span><\/div>/);
+  assert.match(invalid, /<div class="sle-error" id="[^"]+" role="alert">.*<span>&quot;PATH&quot; is managed by Agentic Studio and cannot be overridden\.<\/span><\/div>/);
   assert.match(invalid, /<button disabled="" type="button" data-cds="Button" data-variant="primary"/);
   // The bare key being typed shows no error, but Save waits for a value.
   const typing = form({ loadedText: 'A=1\nFOO' });

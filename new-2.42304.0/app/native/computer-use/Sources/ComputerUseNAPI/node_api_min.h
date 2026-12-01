@@ -22,6 +22,10 @@ typedef void (*napi_async_complete_callback)(napi_env env, napi_status status, v
 
 #define NAPI_AUTO_LENGTH SIZE_MAX
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 napi_status napi_create_function(napi_env env, const char *utf8name, size_t length, napi_callback cb, void *data, napi_value *result);
 napi_status napi_set_named_property(napi_env env, napi_value object, const char *utf8name, napi_value value);
 napi_status napi_get_cb_info(napi_env env, napi_callback_info cbinfo, size_t *argc, napi_value *argv, napi_value *this_arg, void **data);
@@ -37,5 +41,9 @@ napi_status napi_create_async_work(napi_env env, napi_value async_resource, napi
                                    void *data, napi_async_work *result);
 napi_status napi_queue_async_work(napi_env env, napi_async_work work);
 napi_status napi_delete_async_work(napi_env env, napi_async_work work);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

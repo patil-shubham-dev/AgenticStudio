@@ -27,11 +27,13 @@ const btwOn = { capabilities: { btwChildSessions: true } }, btwOff = { capabilit
 const btwMeta = (parent, extra = {}) => ({ forkedFrom: parent, spawnedFrom: { sessionId: parent, sideSession: true, userFork: true, btw: true }, btw: { ownTurnIds: [] }, ...extra });
 const now = Math.floor(Date.now() / 1000);
 const thread = (id, fields = {}) => ({ id, name: 'Session ' + id, cwd: '/fixture/work', createdAt: now, updatedAt: now, ...fields });
-let server, SourceSidebar, SourceSessionsPage;
+let server, SourceSidebar, SourceSessionsPage, writeSideChatRows;
 before(async () => {
   server = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), plugins: [react()], server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
   ({ SourceSidebar } = await server.ssrLoadModule('/src/source-sidebar.jsx'));
   ({ SourceSessionsPage } = await server.ssrLoadModule('/src/source-sessions-page.jsx'));
+  // The renderer's own module instance: the same graph the two pages read the Show › Side chats flag from.
+  ({ writeSideChatRows } = await server.ssrLoadModule('/src/side-chat-rows-preference.mjs'));
 });
 after(() => server?.close());
 
@@ -83,6 +85,9 @@ test('Nu: nested_less_side_chats needs sideSessions and btwChildSessions; the ho
   assert.equal(hostSideSessionNesting(btwOff), 'nested');
   assert.equal(hostSideSessionNesting('codex'), 'nested');
   assert.equal(hostSideSessionNesting(undefined), 'nested');
+  // E81: Show › Side chats puts the child back in the list while the strip keeps it too.
+  assert.equal(hostSideSessionNesting(btwOn, true), 'nested');
+  assert.equal(hostSideSessionNesting(btwOff, true), 'nested');
   assert.equal(projectThreadNotStarted({ projectThreadStarted: true }), false);
   assert.equal(projectThreadNotStarted({}), true);
 });
@@ -124,9 +129,12 @@ test('host projection: metadata lineage, the local archive flag, the real parent
   assert.deepEqual([...parentTabChildIds(sessions, metadata, btwOn)], ['child']);
   assert.equal(parentTabChildIds(sessions, metadata, btwOff).size, 0);
   assert.equal(parentTabChildIds(sessions, { ...metadata, child: btwMeta('parent', { lineageDetached: true }) }, btwOn).size, 0);
+  // E81: with Show › Side chats on, the strip's children are rows too (the nesting is plain "nested").
+  assert.equal(parentTabChildIds(sessions, metadata, btwOn, true).size, 0);
   const listed = listedSidebarSessions(sessions, metadata, btwOn);
   assert.deepEqual(listed.map(session => session.id), ['parent', 'fork', 'old', 'late']);
   assert.equal(listedSidebarSessions(sessions, metadata, btwOff), sessions);
+  assert.equal(listedSidebarSessions(sessions, metadata, btwOn, true), sessions);
   // pb's scheduledTaskId test does not depend on the capability; a session or its metadata may carry it
   assert.deepEqual(listedSidebarSessions([...sessions, thread('job', { scheduledTaskId: 'r1' }), thread('meta-job')], { ...metadata, 'meta-job': { scheduledTaskId: 'r2' } }, btwOff)
     .map(session => session.id), ['parent', 'child', 'fork', 'old', 'late']);
@@ -161,9 +169,15 @@ test('sidebar: with btwChildSessions the child is no row, no Pinned entry and no
   const cowork = renderToStaticMarkup(h(SourceSidebar, { mode: 'cowork', sessions: [...sessions, thread('routine', { scheduledTaskId: 'r1' })], sessionMetadata,
     engine: btwOn, knownFolders: ['/fixture/work'], sidebarPreferences: { groupBy: 'none' } }));
   assert.match(cowork, /Session btw/); assert.match(cowork, /Session routine/);
+  // E81: Show › Side chats lists the /btw child beside its parent again while the parent's strip keeps it.
+  writeSideChatRows(true);
+  try {
+    assert.match(render(btwOn), /Session btw/);
+    assert.equal(stub(render(btwOn, { collapsedNested: ['parent'] })), 'Show 2 nested sessions');
+  } finally { writeSideChatRows(false); }
   // The wiring is the one cH filter in the Code list, ahead of the sections and classic builders.
   const code = readFileSync(path.join(app, 'src/source-sidebar.jsx'), 'utf8');
-  assert.ok(code.includes('const listedSessions = useMemo(() => mode === "code" ? listedSidebarSessions(sourceSessions, sessionMetadata, engine) : sourceSessions, [mode, sourceSessions, sessionMetadata, engine]);'));
+  assert.ok(code.includes('const listedSessions = useMemo(() => mode === "code" ? listedSidebarSessions(sourceSessions, sessionMetadata, engine, sideChatRowsShown) : sourceSessions, [mode, sourceSessions, sessionMetadata, engine, sideChatRowsShown]);'));
   assert.ok(code.includes('buildSidebarSections({ sections: sectionsList, sessions: listedSessions,'));
   assert.ok(code.includes('buildSidebarGroups({ sessions: listedSessions,'));
 });
@@ -174,6 +188,8 @@ test('Sessions page: rows pass pb (ra) before the surface filter; the engine pro
   const ids = rows => rows.map(row => row.ref.id).sort();
   assert.deepEqual(ids(sessionPageRows(sessions, { metadata, engine: btwOn })), ['parent']);
   assert.deepEqual(ids(sessionPageRows(sessions, { metadata, engine: btwOff })), ['btw', 'parent']);
+  // E81: Show › Side chats lists the /btw child as a page row again.
+  assert.deepEqual(ids(sessionPageRows(sessions, { metadata, engine: btwOn, sideChatRowsShown: true })), ['btw', 'parent']);
   // an archived child is never in the tabs (su !isArchived), so it stays on the Archived tab
   assert.deepEqual(ids(sessionPageRows(sessions, { metadata, engine: btwOn, surface: 'archived' })), ['done']);
   const [row] = sessionPageRows(sessions, { metadata, engine: btwOn });
@@ -182,6 +198,12 @@ test('Sessions page: rows pass pb (ra) before the surface filter; the engine pro
   const html = renderToStaticMarkup(h(SourceSessionsPage, { sessions, metadata, engine: btwOn }));
   assert.match(html, /Session parent/); assert.doesNotMatch(html, /Session btw/); assert.doesNotMatch(html, /Session job/);
   assert.match(renderToStaticMarkup(h(SourceSessionsPage, { sessions, metadata, engine: btwOff })), /Session btw/);
+  writeSideChatRows(true);
+  try {
+    assert.match(renderToStaticMarkup(h(SourceSessionsPage, { sessions, metadata, engine: btwOn })), /Session btw/);
+  } finally { writeSideChatRows(false); }
   const main = readFileSync(path.join(app, 'src/main.jsx'), 'utf8');
   assert.ok(main.includes('sessions={sidebarSessions} state={state} metadata={shownSessionMetadata} repoIdentities={repoIdentities} engine={boot?.core}'));
+  assert.ok(readFileSync(path.join(app, 'src/source-sessions-page.jsx'), 'utf8')
+    .includes('const rows=useMemo(()=>sessionPageRows(sessions,{surface,query,sortBy,state,metadata,repoIdentities,engine,sideChatRowsShown}),[sessions,surface,query,sortBy,state,metadata,repoIdentities,engine,sideChatRowsShown]);'));
 });

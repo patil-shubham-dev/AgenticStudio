@@ -102,19 +102,22 @@ test('ListBullet: CDS tooltip with ⌘⇧Y, aria-keyshortcuts, no native title; 
   assert.match(main, /treeToggleRef=\{tileId === "files" \? fileTreeToggleRef : tileId === "changes" \? diffTreeToggleRef : null\}/);
 });
 
-test('tabs: data-vtb-id, the move hint, and the "More files" overflow markup', () => {
+test('tabs: the Files strip is the shared ViewTabBar, with data-vtb-id tabs and its hints', () => {
   const tabs = ['a.txt', 'b.txt'].map((path) => ({ path, text: 'x' }));
   const markup = panel({ view: { fileTabs: tabs, activePath: 'a.txt', treeShown: false }, onViewChange: () => {} });
-  assert.match(markup, /<div class="source-file-tabbar" data-view-tab-bar=""><div class="source-file-tabs" role="tablist" aria-label="Open files">/);
-  assert.equal((markup.match(/class="source-file-tab" data-vtb-id="/g) || []).length, 2);
-  const tab = markup.match(/<div role="tab"[^>]*>/)[0];
-  const ids = tab.match(/aria-describedby="([^"]+)"/)[1].split(' ');
-  assert.equal(ids.length, 2);
-  assert.match(markup, new RegExp(`<span id="${ids[1]}" class="source-sr-only">Press Control\\+Shift\\+Left Arrow or Right Arrow to move the file</span>`));
+  assert.match(markup, /data-view-tab-bar=""/);
+  assert.match(markup, /role="tablist" aria-label="Open files"/);
+  assert.equal((markup.match(/data-vtb-id="/g) || []).length, 2);
+  assert.match(markup, /aria-label="Close file"/);
+  assert.match(markup, /Press Delete or Backspace to close the file/);
+  assert.match(markup, /Press Control\+Shift\+Left Arrow or Right Arrow to move the file/);
   assert.doesNotMatch(markup, /data-vtb-overflow/, 'nothing is hidden before the strip is measured');
   const src = fs.readFileSync(path.resolve(import.meta.dirname, '../src/source-session.jsx'), 'utf8');
-  assert.match(src, /<span data-vtb-overflow="" className="source-file-tabs-overflow">/);
-  assert.match(src, /<SourceMenu\.Popup anchor=\{button\.current\} side="bottom" align="end" label=\{FILE_TAB_LABELS\.moreTabs\}/);
+  assert.match(src, /<SourceFileTabs tabs=\{fileTabs\} cwd=\{cwd\} activePath=\{activePath\}/);
+  assert.match(src, /onReorder=\{\(path, toIndex\) => setFileTabs\(\(files\) => reorderFileTab\(files, path, toIndex\)\)\}/);
+  const strip = fs.readFileSync(path.resolve(import.meta.dirname, '../src/source-file-tabs.jsx'), 'utf8');
+  assert.match(strip, /<SourceViewTabBar ref=\{strip\} className="min-w-0 flex-1" aria-label=\{t\("Open files"\)\}/);
+  assert.match(strip, /minTabWidth=\{104\}/);
   assert.match(src, /setFileTabs\(\(files\) => insertFileTab\(files, opened\)\)|return insertFileTab\(files, opened\);/);
 });
 

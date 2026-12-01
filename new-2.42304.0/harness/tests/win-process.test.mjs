@@ -112,6 +112,24 @@ test('npmShimTarget: both cmd-shim forms, executables, non-shims and missing tar
   assert.equal(npmShimTarget('C:\\npm\\gemini.cmd', { read, exists: () => false }), null)
 })
 
+test('npmShimTarget: npm\'s extension-less POSIX shim for a native bin, and PATH resolution through it', () => {
+  // npm writes this form (no .cmd) when @opencode/cli's bin is opencode.exe: cmd.exe and spawn() cannot run it.
+  const native = '#!/bin/sh\nbasedir=$(dirname "$(echo "$0" | sed -e \'s,\\\\,/,g\')")\nexec "$basedir/node_modules/@opencode/cli/bin/opencode.exe"   "$@"\n'
+  const script = '#!/bin/sh\nexec "$basedir/node_modules/x/cli.js" "$@"\n'
+  const exe = 'C:\\npm\\node_modules\\@opencode\\cli\\bin\\opencode.exe'
+  const texts = { 'C:\\npm\\opencode': native, 'C:\\npm\\script': script, 'C:\\npm\\broken': '#!/bin/sh\nexec "$basedir/node_modules/x/gone.exe" "$@"\n' }
+  const files = new Set([exe, 'C:\\npm\\node_modules\\x\\cli.js', 'C:\\npm\\opencode', 'C:\\npm\\script'])
+  const read = (file) => { if (!(file in texts)) throw new Error('ENOENT'); return texts[file] }
+  const deps = { read, exists: (file) => files.has(file) }
+  assert.deepEqual(npmShimTarget('C:\\npm\\opencode', deps), { file: exe, node: false })
+  assert.deepEqual(npmShimTarget('C:\\npm\\script', deps), { file: 'C:\\npm\\node_modules\\x\\cli.js', node: true })
+  assert.equal(npmShimTarget('C:\\npm\\broken', deps), null, 'a removed target is not an install')
+  assert.equal(npmShimTarget('C:\\npm\\opencode.exe', deps), null)
+  const env = { PATH: 'C:\\npm', PATHEXT: '.COM;.EXE;.BAT;.CMD' }
+  assert.equal(resolveWindowsCommand('opencode', { env, exists: deps.exists, read }), exe)
+  assert.equal(resolveWindowsCommand('script', { env, exists: deps.exists, read }), null, 'a .js target needs a Node runner')
+})
+
 const fakeChild = () => {
   const child = new EventEmitter()
   child.lines = []

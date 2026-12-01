@@ -1,6 +1,8 @@
 import { t, tn } from "../electron/i18n/index.mjs";
 import { coreCapabilities, coreForEngine } from "../electron/core-registry.mjs";
 import { withoutSystemReminders, workflowNotificationSummary } from "../electron/prefs/workflow-keyword.mjs";
+// w13-chatfn-attachments: a Chat document converted to text travels as a <document> block (chat-attachment-model.mjs).
+import { documentInput, splitDocumentBlocks, previewWithoutDocuments } from "./chat-attachment-model.mjs";
 
 // Composer attachment staging (2.2553.1 c099c328d :1520-1625 image lane and
 // :2947-2975 image/file pills), reduced to what the local Codex backend can
@@ -159,13 +161,48 @@ export function snippetLabel(text) {
 }
 let snippetSeq = 0;
 /** A snippet entry; null for empty text. `key` names its source so a second add from it replaces the first. */
-export function makeSnippet(text, { label, key, terminalTabId, id, sourceFile } = {}) {
+export function makeSnippet(text, { label, key, terminalTabId, id, sourceFile, annotation } = {}) {
   const body = String(text ?? "").replace(/\s+$/, "").replace(/^\n+/, "");
   if (!body.trim()) return null;
+  const note = commentAnnotation(annotation);
   return { id: id ?? `snippet-${Date.now().toString(36)}-${snippetSeq++}`, kind: "snippet", status: "ready", text: body,
     label: typeof label === "string" && label.trim() ? label.trim() : snippetLabel(body),
     ...(typeof sourceFile === "string" && sourceFile ? { sourceFile } : {}),
-    ...(key ? { key } : {}), ...(terminalTabId ? { terminalTabId } : {}) };
+    ...(key ? { key } : {}), ...(terminalTabId ? { terminalTabId } : {}), ...(note ? { annotation: note } : {}) };
+}
+
+// W12b cf-01: a saved line comment (Changes or Files) is the composer's annotation, not an Excerpt. The annotation
+// tile is named "Comment on {where}" and opens the Files pane on the file or the Changes diff at the line.
+// /** The annotation of a host comment entry ({path, start, end, side, body, code, source}); null when it names no file. */
+export function commentAnnotation(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const filePath = typeof entry.filePath === "string" ? entry.filePath : entry.path;
+  const startLine = Number.isInteger(entry.startLine) ? entry.startLine : entry.start;
+  const endLine = Number.isInteger(entry.endLine) ? entry.endLine : Number.isInteger(entry.end) ? entry.end : startLine;
+  if (typeof filePath !== "string" || !filePath || !Number.isInteger(startLine) || startLine < 1) return null;
+  const body = typeof entry.body === "string" ? entry.body : "";
+  const snippet = typeof entry.snippet === "string" ? entry.snippet : typeof entry.code === "string" ? entry.code : undefined;
+  return { source: entry.source === "file" ? "file" : "diff", filePath, startLine, endLine: Math.max(startLine, endLine), body,
+    ...(entry.side === "deletions" || entry.side === "additions" ? { side: entry.side } : {}), ...(snippet ? { snippet } : {}) };
+}
+/** The tile's label: `${last segment}:${start}` or `:${start}-${end}`. Windows path adaptation: the last segment of a
+ * Windows path is the one after the last separator of either kind (upstream splits on "/" only, which would leave a
+ * whole "C:\dir\file.ts" as the name). */
+export function annotationWhere(annotation) {
+  const segments = annotation.filePath.split(/[\\/]/);
+  const name = segments[segments.length - 1] || annotation.filePath;
+  return `${name}:${annotation.startLine === annotation.endLine ? `${annotation.startLine}` : `${annotation.startLine}-${annotation.endLine}`}`;
+}
+/** The tile's text: the comment's body, else its code, else the label. */
+export function annotationText(annotation, where) {
+  return annotation.body.trim() || annotation.snippet?.trim() || where;
+}
+/** A file comment opens the Files pane on the file at its end line; any other reopens the Changes diff at the line. */
+export function annotationClickTarget(annotation) {
+  if (!annotation) return null;
+  return annotation.source === "file"
+    ? { pane: "files", path: annotation.filePath, line: annotation.endLine }
+    : { pane: "changes", path: annotation.filePath, anchor: { side: annotation.side ?? "additions", line: annotation.endLine } };
 }
 export function addSnippet(entries, snippet) {
   const list = Array.isArray(entries) ? entries : [];
@@ -177,12 +214,46 @@ export function addSnippet(entries, snippet) {
 export function removeSnippetByKey(entries, key) {
   return (Array.isArray(entries) ? entries : []).filter((entry) => !(entry.kind === "snippet" && entry.key === key));
 }
-// be (c4d199b75): the snippets go first, each a Markdown quote, blank-line separated, then the message. The local
-// transcript shows user text as typed, so the quote goes without Claude's '<!-- attach: label -->' marker line.
-export function snippetText(entries) {
-  const quotes = (Array.isArray(entries) ? entries : []).filter((entry) => entry?.kind === "snippet" && typeof entry.text === "string" && entry.text.trim())
-    .map((entry) => (entry.sourceFile ? `${entry.sourceFile}\n\n${entry.text}` : entry.text).split("\n").map((line) => (line.length ? `> ${line}` : ">")).join("\n"));
+// be (c4d199b75): the snippets go first, each a Markdown quote, blank-line separated, then the message.
+// attachMarkers (W14-code r2 R2T-TA5): a Code session drawn by the 3.6556.2 renderer parses the markers back into
+// attachment tiles — each snippet is `<!-- attach: label | tab:… -->` followed by the quoted lines. Without it (Chat,
+// Cowork, the host's own rows, which show the text as typed) the quote goes without the marker line.
+const LINE_BREAKS = /\r\n?|[\n\u2028\u2029]/g;
+function attachMarker(label, tab) {
+  if (!label && !tab) return "<!-- attach -->";
+  let name = label ? String(label).replace(LINE_BREAKS, " ") : undefined;
+  while (name !== undefined && /-->|\|/.test(name)) name = name.replace(/-->|\|/g, "");
+  name = name === undefined ? undefined : name.trim();
+  return `<!-- attach: ${[name, tab ? `tab:${tab}` : undefined].filter(Boolean).join(" | ")} -->`;
+}
+export function snippetText(entries, { attachMarkers = false } = {}) {
+  const snippets = (Array.isArray(entries) ? entries : []).filter((entry) => entry?.kind === "snippet" && typeof entry.text === "string" && entry.text.trim());
+  const quotes = attachMarkers
+    ? snippets.map((entry) => `${attachMarker(entry.label, entry.terminalTabId)}\n${String(entry.text).split(LINE_BREAKS).map((line) => `> ${line}`).join("\n")}`)
+    : snippets.map((entry) => (entry.sourceFile ? `${entry.sourceFile}\n\n${entry.text}` : entry.text).split("\n").map((line) => (line.length ? `> ${line}` : ">")).join("\n"));
   return quotes.length ? `${quotes.join("\n\n")}\n\n` : "";
+}
+
+// W14-code composer-15 (Saved draft): a message brought back into the composer whose text is longer than 1e6
+// characters does not go into the editor; it becomes a held text pill {id, kind: "text", text} and the composer text
+// stays empty. At send the held texts (non-empty) come before the composer text, the parts joined by a blank line.
+export const HELD_TEXT_MAX = 1e6;
+export function isHeldText(text) {
+  return typeof text === "string" && text.length > HELD_TEXT_MAX;
+}
+let heldSeq = 0;
+export function makeHeldText(text, { id } = {}) {
+  return { id: id ?? (globalThis.crypto?.randomUUID?.() || `held-${Date.now().toString(36)}-${heldSeq++}`), kind: "text", status: "ready", text: String(text ?? "") };
+}
+/** The sent text: the held texts (non-empty), then the composer text when it is not empty, joined by a blank line. */
+export function withHeldText(entries, text) {
+  const parts = (Array.isArray(entries) ? entries : []).filter((entry) => entry?.kind === "text" && typeof entry.text === "string" && entry.text !== "").map((entry) => entry.text);
+  if (text !== "") parts.push(text);
+  return parts.join("\n\n");
+}
+/** The dialog's Save replaces the held text. */
+export function editHeldText(entries, id, text) {
+  return (Array.isArray(entries) ? entries : []).map((entry) => (entry.id === id && entry.kind === "text" ? { ...entry, text } : entry));
 }
 
 export function removeAttachment(entries, id) {
@@ -256,9 +327,11 @@ export function userMessageContent(content = []) {
   const shown = [], noted = [];
   for (const part of parts) {
     if (part?.type !== "text" || typeof part.text !== "string") { shown.push(part); continue; }
-    const split = splitAttachmentNote(part.text);
-    if (!split.paths.length) { shown.push(part); continue; }
-    noted.push(...split.paths);
+    // A converted Chat document (w13-chatfn-attachments) trails the note: it leaves the text and shows as its file.
+    const documents = splitDocumentBlocks(part.text);
+    const split = splitAttachmentNote(documents.text);
+    if (!split.paths.length && !documents.documents.length) { shown.push(part); continue; }
+    noted.push(...split.paths, ...documents.documents.map((entry) => entry.path).filter(Boolean));
     // The note's byte ranges are past the kept text, so the span list stays valid.
     if (split.text) shown.push({ ...part, text: split.text });
   }
@@ -270,14 +343,15 @@ export function userMessageContent(content = []) {
   return shown;
 }
 
-const hasNote = (content) => Array.isArray(content) && content.some((part) => part?.type === "text" && typeof part.text === "string" && splitAttachmentNote(part.text).paths.length > 0);
+const hasNote = (content) => Array.isArray(content) && content.some((part) => part?.type === "text" && typeof part.text === "string"
+  && (splitAttachmentNote(part.text).paths.length > 0 || splitDocumentBlocks(part.text).documents.length > 0));
 
 // A turn's hidden workflow reminders (<system-reminder> text the app adds for the model: the "ultracode" keyword,
 // ultracode mode) and a finished workflow's notification turn (electron/prefs/workflow-keyword.mjs) are not the
 // user's words: the reminders are dropped from what the app shows, and a notification turn becomes a system notice
 // (item.workflowNotification {status, summary}) with no user text.
 const hasReminder = (content) => Array.isArray(content) && content.some((part) => part?.type === "text" && typeof part.text === "string" && part.text.includes("<system-reminder>"));
-// A prompt OpenClaude Desktop's scheduler fired (electron/schedule-service.cjs firedText) carries this note: the bubble gets
+// A prompt Agentic Studio's scheduler fired (electron/schedule-service.cjs firedText) carries this note: the bubble gets
 // Claude's 'Scheduled prompt · {time}' row (codeDesktop.origin, as the MiMo bridge marks its own cron fires).
 const SCHEDULED_NOTE = /<system-reminder>\nThis prompt was scheduled with CronCreate \(job ([0-9a-f]{1,32})[^)\n]*\) and fired at (\S+)\. It is not a new message from the user\.\n<\/system-reminder>/;
 export function scheduledOrigin(content) {
@@ -330,10 +404,14 @@ export function shownQueueList(response) {
 // message that was only files reads as their names.
 const PARTIAL_NOTE = /\n\n\[Attached file: [^\n]*$/u;
 export function shownPreview(preview) {
-  if (typeof preview !== "string" || !preview.includes(NOTE_OPEN)) return preview;
-  const split = splitAttachmentNote(preview);
-  const text = (split.paths.length ? split.text : preview.replace(PARTIAL_NOTE, "")).trim();
-  return text || split.paths.map(basename).join(", ");
+  if (typeof preview !== "string") return preview;
+  // w13-chatfn-attachments: converted Chat documents come after the note; what is left before them is the preview.
+  const documents = previewWithoutDocuments(preview);
+  if (!documents.cut && !preview.includes(NOTE_OPEN)) return preview;
+  const value = documents.text;
+  const split = splitAttachmentNote(value);
+  const text = (split.paths.length ? split.text : value.replace(PARTIAL_NOTE, "")).trim();
+  return text || [...split.paths.map(basename), ...documents.names].join(", ");
 }
 export function shownThread(thread) {
   if (!thread || typeof thread.preview !== "string") return thread;
@@ -356,15 +434,19 @@ export function firstMessageName(text, entries = [], { max = 64, firstLine = fal
 // the file card in the live transcript. fileMentions (coreTakesFileMentions) is
 // false for a core that drops a file mention: the files' paths then also go as
 // an attachment-note text item, ahead of the parts, so the model sees them.
-export function attachmentInputs(entries, { fileMentions = true } = {}) {
-  const ready = entries.filter((entry) => entry.kind !== "elementContext" && entry.status === "ready" && entry.path);
+// w13-chatfn-attachments: a Chat file converted to text (entry.converted, set only in a Chat session) goes as its
+// <document> block instead of a mention or note line; `surface` other than "chat" sends it as a plain file again.
+export function attachmentInputs(entries, { fileMentions = true, surface } = {}) {
+  const all = entries.filter((entry) => entry.kind !== "elementContext" && entry.status === "ready" && entry.path);
+  const asDocument = (entry) => entry.kind === "file" && !!entry.converted && (surface === undefined || surface === "chat");
+  const documents = all.filter(asDocument).map(documentInput), ready = all.filter((entry) => !asDocument(entry));
   // An image for a model without vision on a core that reads it itself (asFile): a file mention, which the core
   // routes to its vision model.
   const parts = ready.map((entry) => (entry.kind === "image" && !entry.asFile
     ? { type: "localImage", path: entry.path }
     : { type: "mention", name: entry.name || basename(entry.path), path: entry.path }));
   const note = fileMentions ? "" : attachmentNote(ready.filter((entry) => entry.kind !== "image").map((entry) => entry.path));
-  return note ? [{ type: "text", text: note, text_elements: [] }, ...parts] : parts;
+  return [...(note ? [{ type: "text", text: note, text_elements: [] }] : []), ...documents, ...parts];
 }
 
 export function attachmentLabel(entry) {

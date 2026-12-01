@@ -21,9 +21,11 @@ const mainSource = await fs.readFile(path.join(root, "src/main.jsx"), "utf8");
 let server, session, React, renderToStaticMarkup;
 before(async () => {
   // D21: source-session.jsx reaches the view-tabs graph (R2-topbar TT-07 attachment name), whose preload-helper calls
-  // document.createElement("link") when it is evaluated, so the stub has one.
+  // document.createElement("link") when it is evaluated, so the stub has one. The image viewer's cds-core Button
+  // (host-wiring code-a) reaches generated/cds-core: shared-0 Wo reads document.cookie at load, shared-92 Ib reads
+  // documentElement.hasAttribute (same stub gaps cross-r3-render already documents).
   // The transcript rows' code themes (generated c5d464fa3, over shared-4 kf) read html[data-cds-*] when evaluated.
-  globalThis.document ??= { body: { nodeType: 1, style: {} }, documentElement: { dataset: {}, style: {}, getAttribute: () => null }, createElement: () => ({}) };
+  globalThis.document ??= { body: { nodeType: 1, style: {} }, documentElement: { dataset: {}, style: {}, getAttribute: () => null, hasAttribute: () => false }, createElement: () => ({}) , cookie: "" };
   const { createServer } = await import("vite"), react = (await import("@vitejs/plugin-react")).default;
   server = await createServer({ configFile: false, root, plugins: [react()], server: { middlewareMode: true, hmr: false, watch: null }, appType: "custom", logLevel: "error" });
   React = (await import("react")).default;

@@ -42,7 +42,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { execFile } = require("node:child_process");
 const { offeredCores, coreById, releaseAsset } = require("./core-registry.mjs");
-const { windowsSpawn, resolveWindowsCommand } = require("./process-tree.cjs");
+const { windowsSpawn, resolveWindowsCommand, windowsShimTarget } = require("./process-tree.cjs");
 const { extractCommand } = require("./archive-extract.cjs");
 const { batchPath, batchFile } = require("./batch-file.cjs");
 // Messages reach Settings › Cores as given, so they go through the main-process t() (core names stay as written).
@@ -227,7 +227,8 @@ function createCoreManager({ dataDir, getConfig, save, emit = () => {}, setCoreC
   const systemPaths = (core) => (env.CODE_DESKTOP_CORE_SYSTEM_PATHS !== undefined ? env.CODE_DESKTOP_CORE_SYSTEM_PATHS.split(windows ? ";" : ":").filter(Boolean)
     : windows ? windowsSystemPaths(core) : core.agent?.systemPaths ?? []);
   // Windows: the descriptor's POSIX folders (/opt/homebrew, /usr/local) don't exist. Its "~/…" entries are tried with
-  // .exe/.cmd (a Node script entry as written), then npm's global shims (%APPDATA%\npm\<name>.cmd) and whatever
+  // .exe/.cmd (a Node script entry as written), then npm's global shims (%APPDATA%\npm\<name>): the .cmd form, and the
+  // extension-less POSIX form npm writes for a package whose bin is native (@opencode/cli's opencode.exe); then whatever
   // PATH × PATHEXT finds for the binary name.
   function windowsSystemPaths(core) {
     const out = [];
@@ -239,7 +240,7 @@ function createCoreManager({ dataDir, getConfig, save, emit = () => {}, setCoreC
     const name = core.agent?.binary;
     if (typeof name === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
       const appData = env.APPDATA || path.join(home, "AppData", "Roaming");
-      out.push(path.join(appData, "npm", `${name}.cmd`));
+      out.push(path.join(appData, "npm", name), path.join(appData, "npm", `${name}.cmd`));
       const found = resolveWindowsCommand(name, { env });
       if (found) out.push(found);
     }
@@ -248,7 +249,13 @@ function createCoreManager({ dataDir, getConfig, save, emit = () => {}, setCoreC
   function systemInstall(core) {
     for (const candidate of systemPaths(core)) {
       const file = expand(candidate, home);
-      if (nodeScript(file) ? exists(file) : runnable(file)) return file;
+      // An npm shim runs the global package's real entry (a .cmd shim or the extension-less sh shim npm writes for a
+      // native bin). A shim whose target is gone is a half-removed package, not an install: skip it so Settings offers
+      // the download rather than reporting a broken program as installed.
+      const shim = windows ? windowsShimTarget(file) : null;
+      if (shim?.stale) continue;
+      const program = shim?.file ?? file;
+      if (nodeScript(program) ? exists(program) : runnable(program)) return program;
     }
     return null;
   }
@@ -370,7 +377,7 @@ function createCoreManager({ dataDir, getConfig, save, emit = () => {}, setCoreC
     if (!core || !core.agent || core.available === false) throw fail("This core can’t be downloaded.");
     if (downloads.has(id)) throw fail("That core is already downloading.");
     const asset = assetFor(core);
-    if (!asset?.url) throw fail(windows ? "There is no Windows release of this core yet. Install it yourself and OpenClaude Desktop will find it." : "There is no release of this core for this Mac.");
+    if (!asset?.url) throw fail(windows ? "There is no Windows release of this core yet. Install it yourself and Agentic Studio will find it." : "There is no release of this core for this Mac.");
     // Checked before anything is fetched or removed: the release decides paths under <userData>/cores/<id>.
     const problem = releaseProblem(asset, core);
     if (problem) throw fail("This release of {name} can’t be installed: {problem}.", { name: core.name, problem: t(problem) });
@@ -505,7 +512,7 @@ function createCoreManager({ dataDir, getConfig, save, emit = () => {}, setCoreC
    */
   async function uninstall(id, { removeState = false } = {}) {
     const core = coreById(id);
-    if (!core || !core.agent) throw fail("This core isn’t installed by OpenClaude Desktop.");
+    if (!core || !core.agent) throw fail("This core isn’t installed by Agentic Studio.");
     if (downloads.has(id)) throw fail("Wait for the download to finish or cancel it first.");
     let items = [];
     try { items = fs.readdirSync(coreDir(id), { withFileTypes: true }); } catch {}
@@ -561,7 +568,7 @@ function createCoreManager({ dataDir, getConfig, save, emit = () => {}, setCoreC
     // through %APPDATA%/%USERPROFILE%, or else run under chcp 65001 (batch-file.cjs).
     const cmdQuote = (value) => batchPath(value, env);
     const windowsShim = (name, installed) => {
-      const lines = ["@echo off", `rem OpenClaude Desktop: the ${name} it installed${installed.runner === "node" ? ", under its own Node" : ""}.`, "setlocal"];
+      const lines = ["@echo off", `rem Agentic Studio: the ${name} it installed${installed.runner === "node" ? ", under its own Node" : ""}.`, "setlocal"];
       if (installed.runner === "node") {
         if (process.versions.electron && nodeBinary() === process.execPath) lines.push("set ELECTRON_RUN_AS_NODE=1");
         lines.push(`${cmdQuote(nodeBinary())} ${cmdQuote(installed.path)} %*`);
@@ -571,8 +578,8 @@ function createCoreManager({ dataDir, getConfig, save, emit = () => {}, setCoreC
     for (const [name, installed] of wanted) {
       const file = path.join(dir, shimName(name));
       const body = windows ? windowsShim(name, installed) : installed.runner === "node"
-        ? `#!/bin/sh\n# OpenClaude Desktop: the ${name} it installed, under its own Node.\nELECTRON_RUN_AS_NODE=1 exec ${quote(nodeBinary())} ${quote(installed.path)} "$@"\n`
-        : `#!/bin/sh\n# OpenClaude Desktop: the ${name} it installed.\nexec ${quote(installed.path)} "$@"\n`;
+        ? `#!/bin/sh\n# Agentic Studio: the ${name} it installed, under its own Node.\nELECTRON_RUN_AS_NODE=1 exec ${quote(nodeBinary())} ${quote(installed.path)} "$@"\n`
+        : `#!/bin/sh\n# Agentic Studio: the ${name} it installed.\nexec ${quote(installed.path)} "$@"\n`;
       try {
         let current = null;
         try { current = fs.readFileSync(file, "utf8"); } catch {}

@@ -2,7 +2,9 @@ import React, { useEffect, useId, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { MODAL_LAYER } from "./source-dialog.jsx";
 import { holdModalInert } from "./modal-inert.mjs";
-import { SourceSettingsButton } from "./source-settings-button.jsx";
+// host-wiring code-a: the close X is the 4.16336.0 cds-core Button (semantic facade); React context reaches it through
+// the document.body portal, so it reads the app's cds-core Root.
+import { CdsButton } from "./cds-core.mjs";
 import "./source-image-viewer.css";
 import { t } from "../electron/i18n/index.mjs";
 
@@ -10,8 +12,8 @@ import { t } from "../electron/i18n/index.mjs";
  * ImagePreviewModal (2.2553.1 cb1b78cfa-DUGu0H_X.js), the image viewer the composer opens from an
  * image pill (Za, c099c328d :3143-3150 Ue, :3518-3526) and tool thumbnails open from QO
  * (approval-current.js:7398-7445). One dialog on the shared modal layer (MODAL_LAYER, as yl portals
- * every modal): a fixed grid centring a 40rem frame over bg-always-black/50 + backdrop-brightness-75,
- * the image in a w-fit rounded-md overflow-hidden wrapper with the zoom shadow (cd5136de8 `t`), at
+ * every modal): a fixed grid centring a 40rem frame over the 3.6556.2 bg-black/62.5 scrim, the image in
+ * a w-fit rounded-md overflow-hidden wrapper with the zoom shadow (cd5136de8 `t`), at
  * most 100vh - 4rem tall, and a dark-mode ghost icon-only X 'Close image preview' just right of it.
  * Escape, a backdrop press and a press on the image close it; focus returns to the opener (the pill
  * or thumbnail). With motion allowed the image zooms from its origin (cd5136de8 morphs it with a view
@@ -116,7 +118,9 @@ export function SourceImageViewer({ src, alt = "", caption, originRef, onClose }
         <div className="siv-frame">
           <div className="siv-figure" onClick={(event) => event.stopPropagation()}>
             <div className="cds-dark-scope siv-actions" data-mode="dark">
-              <SourceSettingsButton ref={closeButton} variant="ghost" iconOnly icon="X" iconSize="auto" aria-label={t("Close image preview")}
+              {/* 3.6556.2 cb1b78cfa: `t(o,{iconOnly:!0,icon:"X","aria-label":m,tooltip:!1,"data-testid":"close-file-preview"})`
+                  (o = shared-frame Uu = CdsButton; W14-code r5 cleanup css5-settings-button-replica). */}
+              <CdsButton ref={closeButton} variant="ghost" iconOnly icon="X" aria-label={t("Close image preview")} tooltip={false}
                 data-testid="close-file-preview" onClick={pressClose} />
             </div>
             <div ref={frame} className="siv-image" onClick={pressClose}>

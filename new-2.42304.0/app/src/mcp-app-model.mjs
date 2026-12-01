@@ -14,7 +14,7 @@
 // interrupted?, rejected?, startedAt?}.
 //
 // Host mapping. A core reports an MCP call as an mcpToolCall {server, tool, arguments, status, result, error} (Codex, the
-// DeepSeek core, ACP bridges); OpenClaude Desktop's own tools come from its "code_desktop" server, or prefixed
+// DeepSeek core, ACP bridges); Agentic Studio's own tools come from its "code_desktop" server, or prefixed
 // "code_desktop_" (OpenCode). The official tool name is mcp__<server segment>__<tool> with the segment cleaned by the
 // official shared-156 pb. The built-in visualize tools are served under code_desktop (agent-tools/visualize.mjs, MA-2),
 // not under the official separate "visualize" server, so code_desktop show_widget / read_me read as the official
@@ -41,7 +41,7 @@ export function mcpCallOf(item) {
   if (!tool) return null;
   if (server) {
     const name = server.startsWith('mcp__') ? server.slice(5) : server;
-    // A dynamic tool's namespace is not an MCP server, except OpenClaude Desktop's own.
+    // A dynamic tool's namespace is not an MCP server, except Agentic Studio's own.
     if (item.type === 'dynamicToolCall' && name !== OWN_SERVER) return null;
     return name ? { server: name, tool } : null;
   }

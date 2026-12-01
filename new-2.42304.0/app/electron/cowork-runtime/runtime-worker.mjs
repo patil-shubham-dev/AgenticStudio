@@ -1,5 +1,6 @@
 import { loadCoworkNative } from './reference.mjs';
-import { provisionCowork, guestWorkspace } from './provision.mjs';
+import { provisionCowork, provisionWindowsCowork, guestWorkspace } from './provision.mjs';
+import { connectWindowsCoworkVm } from './windows-vm.mjs';
 import { CoworkVmTransport } from './vm-transport.mjs';
 import { CoworkSdkChannel, sdkLaunch } from './sdk-channel.mjs';
 import { proxyCredentials, providerDomains } from './proxy-credentials.mjs';
@@ -27,15 +28,16 @@ async function boot(settings) {
   if (!starting) starting = (async () => {
     config = settings;
     send({ event: 'status', status: 'preparing' });
-    const provision = await provisionCowork(settings);
+    const windowsService = process.platform === 'win32' && process.env.OPENCLAUDE_COWORK_WINDOWS === '1';
+    const provision = windowsService ? await provisionWindowsCowork(settings) : await provisionCowork(settings);
     if (stopped) throw new Error('Cowork runtime stopped.');
-    native = await loadCoworkNative({ root: provision.referenceRoot });
+    native = windowsService ? await connectWindowsCoworkVm({ onStatus: value => send({ event: 'status', ...value }) }) : await loadCoworkNative({ root: provision.referenceRoot });
     if (stopped) throw new Error('Cowork runtime stopped.');
     transport = new CoworkVmTransport({ ...native, onStatus: value => send({ event: 'status', ...value }) });
     await transport.initialize();
     if (stopped) throw new Error('Cowork runtime stopped.');
     send({ event: 'status', status: 'booting' });
-    await timeout(native.vm.startVM(provision.bundle, 4, 2, 'gvisor', undefined, undefined, undefined, undefined), 60_000, 'VM startup');
+    await timeout(native.vm.startVM(provision.bundle, 4, 2), 60_000, 'VM startup');
     if (stopped) throw new Error('Cowork runtime stopped.');
     const deadline = Date.now() + 60_000;
     while (!await timeout(native.vm.isGuestConnected(), 3000, 'guest probe')) {
@@ -46,8 +48,9 @@ async function boot(settings) {
     if (stopped) throw new Error('Cowork runtime stopped.');
     send({ event: 'status', status: 'ready' });
   })().catch(async error => {
-    await transport?.close().catch(() => {});
     await timeout(Promise.resolve(native?.vm.stopVM(true)), 5000, 'failed-start cleanup').catch(() => {});
+    await transport?.close().catch(() => {});
+    await native?.close?.().catch(() => {});
     starting = null; throw error;
   });
   return starting;
@@ -125,6 +128,7 @@ async function dispatch(method, params) {
     stopped = true;
     for (const channel of channels.values()) channel.close(); channels.clear();
     await transport?.close(); await timeout(Promise.resolve(native?.vm.stopVM(true)), 5000, 'shutdown');
+    await native?.close?.().catch(() => {});
     return;
   }
   throw new Error('Unsupported Cowork worker operation.');

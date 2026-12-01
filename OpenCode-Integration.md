@@ -1,8 +1,9 @@
 # OpenCode-Integration.md — using the locally installed OpenCode as a model/provider backend
 
 **Date:** 2026-11-13 · **Target:** installed OpenCode **v2.2.6** (Windows x64, npm global)
-**Scope:** investigation + design only. Nothing was changed in this repo's app code, and
-nothing was changed in OpenCode itself (no config writes, no plugin/MCP installs, no
+**Updated 2026-11-28:** the installed service is now **v2.3.2**; §15 records the attached-service client-mcp semantics verified live.
+**Scope:** investigation + design (2026-11-13); §15 records the 2026-11-28 attached-service implementation and live verification.
+Nothing was changed in OpenCode itself (no config writes, no plugin/MCP installs, no
 session data touched). Read-only probes only.
 
 ---
@@ -452,4 +453,16 @@ Unfiltered SSE works on **both** service modes (an earlier "shared service is mu
 | User safety (registration files hash-unchanged, user service healthy) | ✓ after every run |
 
 Readiness note: a freshly spawned private service answers session APIs immediately but 503s plugin-scoped catalog calls (`provider/model/agent.list`) with `Location plugins did not finish activating` until location plugins activate — `poc.mjs` retries bounded (20 s).
+
+## 15. Attached-service client MCP (verified 2026-11-28, service v2.3.2)
+
+When the app attaches to the user's running service (the free-quota path), per-session plugins are not loaded, so the app's own MCP tools must be hosted by the client over OpenCode's experimental client-mcp WebSocket.
+
+- Endpoint: `GET /api/experimental/client-mcp?name=<server>&location[directory]=<folder>`; one JSON-RPC message per text frame; tools stay available while the socket is open.
+- **Folder scoping key is `location[directory]`** (deepObject). `?directory=…` is accepted but scopes the connection to the service's default location, so sessions in the chosen workspace never see the tools. Verified from the TUI's own client-mcp host strings and live: after the fix, a fresh session's model found `tools.code_desktop.navigate` and used it.
+- Auth: Basic auth in the URL userinfo (the global `WebSocket` in Electron 44 / Node 24 cannot set headers); the service accepts it. A wrong/missing credential returns 401; a malformed query returns 400.
+- Host relay: spawn the app's stdio MCP server (`agent-tools-server.mjs`), forward its stdout lines as frames and service frames to its stdin; inject `__code_desktop_session` so tools target the running root thread. The service logs `mcp client attached server=code_desktop tools=84`.
+- Overlay: set `tools.browser: false` so OpenCode's own `browser.*` namespace (which expects OpenCode's desktop client and reports `[browser.disconnected]`) is not offered; the native browser is the app's Preview pane, driven by `code_desktop` `navigate`/`snapshot`/`read_page`/`screenshot`.
+- Failure isolation: if the socket or app server fails, session open/create still succeeds; the host retries with backoff and logs to `bridge.log`.
+- Live turn: model searched its catalog → called `tools.code_desktop.navigate` through Code Mode `execute` → app raised the real site-permission prompt → approval → Preview pane loaded `https://example.com` ("Example Domain").
 

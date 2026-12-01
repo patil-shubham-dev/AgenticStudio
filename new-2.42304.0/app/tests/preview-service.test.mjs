@@ -285,6 +285,28 @@ test('a page nobody shows is closed after the reap delay and reopens at its addr
   await instance.call(sender, 'preview-server-stop', { sessionId: 's1', name: 'web' });
 });
 
+test('a view Electron tore down is a page-less snapshot, not a crash in the notify timer', async (t) => {
+  const cwd = project(null);
+  const { fake, instance } = service(cwd);
+  t.after(() => { instance.dispose(); fs.rmSync(cwd, { recursive: true, force: true }); });
+  const sender = fake.sender();
+  await instance.call(sender, 'preview-navigate', { sessionId: 's1', url: 'http://localhost:3000/' });
+  const entry = instance._previews.get('s1');
+  assert.ok(entry.view, 'the page was created');
+  // During teardown Electron may expose the view with no webContents; the old alive() read
+  // isDestroyed() on undefined from the debounced notify timer and killed the main process.
+  entry.view.webContents = undefined;
+  // Let the debounced notify timer run against the torn-down view: the crash used to happen there,
+  // asynchronously, after the navigation that scheduled it.
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const snapshot = instance.snapshot('s1');
+  assert.equal(snapshot.hasPage, false);
+  assert.equal(snapshot.canGoBack, false);
+  assert.equal(snapshot.canGoForward, false);
+  assert.equal(snapshot.devtools, false);
+  assert.equal((await instance.call(sender, 'preview-state', { sessionId: 's1' })).hasPage, false);
+});
+
 test('viewport presets and the color scheme go to CDP emulation; screenshots come from CDP', async (t) => {
   const cwd = project(null);
   const { fake, instance } = service(cwd);

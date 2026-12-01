@@ -42,7 +42,7 @@ process.once('message',async options=>{
   // killing cmd.exe or a Node core alone would leave codex.exe / the bridge's programs running.
   const windows=process.platform==='win32';
   const spawnOptions=options.commandOptions&&typeof options.commandOptions==='object'?{...(options.commandOptions.windowsHide?{windowsHide:true}:{}),...(options.commandOptions.windowsVerbatimArguments?{windowsVerbatimArguments:true}:{})}:null;
-  const clientOptions={command:options.command,...(Array.isArray(options.commandArgs)?{args:options.commandArgs}:{}),...(spawnOptions?{spawnOptions}:{}),...(windows?{terminate:child=>processTree.killTree(child.pid,'SIGKILL',{platform:'win32'})}:{}),clientInfo:{name:'code-desktop-workflows',title:'OpenClaude Desktop',version:options.version}};
+  const clientOptions={command:options.command,...(Array.isArray(options.commandArgs)?{args:options.commandArgs}:{}),...(spawnOptions?{spawnOptions}:{}),...(windows?{terminate:child=>processTree.killTree(child.pid,'SIGKILL',{platform:'win32'})}:{}),clientInfo:{name:'code-desktop-workflows',title:'Agentic Studio',version:options.version}};
   if(!options.plan){
    const client=await getClient(clientOptions);send({type:'connection',pid:client.pid});
    const hosted=await runHarnessWorkflow(client,options,send,value=>{adopt(value);if(typeof value?.pause!=='function')send({type:'pausable',pausable:false});});
@@ -86,7 +86,7 @@ process.once('message',async options=>{
    onAgentPlan:agent=>send({type:'plan-agent',...agent}),
    // workflow('name') resolves like the Workflow tool's name (Claude Code): a saved workflow's meta.name in the project's
    // .claude/workflows (up to the git root, nearest wins) or ~/.claude/workflows, with Claude's "Available: …" error.
-   // CLAUDE_WORKFLOW_NAME_ONLY: only bundled workflows (none in OpenClaude Desktop) and no workflow({scriptPath}).
+   // CLAUDE_WORKFLOW_NAME_ONLY: only bundled workflows (none in Agentic Studio) and no workflow({scriptPath}).
    ...(nameOnly?{allowScriptPath:false,scriptPathRefusal:NAME_ONLY_SCRIPT_PATH}:{}),
    resolveWorkflow:async name=>{const {findSavedWorkflow}=await import('./workflow-tool-model.mjs');const found=findSavedWorkflow({cwd:options.cwd,home:os.homedir(),name,nameOnly,folders:Array.isArray(options.workflowFolders)?options.workflowFolders:[]});if(!found.workflow)throw new Error(`workflow('${name}'): no workflow with that name. ${found.error.replace(/^Workflow "[^"]*" not found\. /,'')}`);return found.workflow.filePath;},
   });

@@ -341,6 +341,11 @@ html[data-reduce-motion="true"] .sc-history-search-hints { transition: none; }
 .sc-composer .sc-input-row { position: relative; }
 /* A send the composer refused (the shell-command mention guard): the composer's danger banner. */
 .sc-composer-notice { margin: 0; }
+/* w13-close-chat-composer (chatfn-attachments-03): the Chat image-budget band (shared-7 Cv) in the beforeComposer
+   slot: the muted status row plus its dismiss control (the official CDS Banner's neutral dismissal). */
+.sc-image-limit-band { padding: 0 var(--cds-pad-xs, 4px); }
+.sc-image-limit-dismiss { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 18px; height: 18px; margin-left: auto; padding: 0; border: 0; border-radius: var(--cds-radius--sm, 4px); background: transparent; color: inherit; }
+.sc-image-limit-dismiss:hover { background: var(--cds-fill-ghost-hover); color: var(--cds-text-primary); }
 /* Emoji suggestions option glyph (Gd: 'flex size-[14px] shrink-0 items-center justify-center leading-none', 14px). */
 .sed-char { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 14px; height: 14px; font-size: 14px; line-height: 1; }
 /* Dynamic workflows: the "ultracode" keyword's notice and ultracode's status line (muted, the keyword in the purple

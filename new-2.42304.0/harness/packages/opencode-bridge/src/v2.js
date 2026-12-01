@@ -61,7 +61,7 @@ export function errorToV1(error) {
   const retryAfterMs = Number(error.retryAfterMs)
   const base = typeof error.message === 'string' && error.message ? error.message : (typeof error.type === 'string' && error.type) || 'The turn failed.'
   // "rate limit" said in words too: retryNotice classifies the wait notice by its text alone.
-  const wait = retryAfterMs > 0 ? ` — the free-tier rate limit renews in ${formatWaitMs(retryAfterMs)}; it recovers on its own.` : ''
+  const wait = retryAfterMs > 0 ? ` — the free-tier rate limit renews in ${formatWaitMs(retryAfterMs)}; it recovers on its own. You can switch to another provider in Settings › Cores meanwhile.` : ''
   return {
     name: (typeof error.type === 'string' && error.type) || 'ProviderError',
     data: { message: `${base}${wait}`, ...(status !== undefined ? { statusCode: status } : {}) },
@@ -78,7 +78,7 @@ export function httpRateLimit(error) {
   const retryAfterMs = Number(error.body?.data?.retryAfterMs ?? error.body?.retryAfterMs)
   const base = error.message || 'The request was rate limited.'
   return {
-    message: retryAfterMs > 0 ? `${base} — the free-tier rate limit renews in ${formatWaitMs(retryAfterMs)}; it recovers on its own.` : base,
+    message: retryAfterMs > 0 ? `${base} — the free-tier rate limit renews in ${formatWaitMs(retryAfterMs)}; it recovers on its own. You can switch to another provider in Settings › Cores meanwhile.` : base,
     codexErrorInfo: 'rateLimitExceeded',
   }
 }

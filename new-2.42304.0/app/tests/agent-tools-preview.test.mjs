@@ -44,9 +44,23 @@ function mcp(env) {
   const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map();
   let seq = 0;
-  readline.createInterface({ input: child.stdout }).on('line', (line) => { const message = JSON.parse(line); if (pending.has(message.id)) { pending.get(message.id)(message); pending.delete(message.id); } });
-  const request = (method, params) => new Promise((resolve) => { const id = ++seq; pending.set(id, resolve); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
-  return { child, request, close: () => new Promise((resolve) => { child.once('exit', resolve); child.stdin.end(); }) };
+  let exited = null;
+  child.stdin.on('error', () => { /* the server is gone: the exit handler rejects what was waiting */ });
+  child.on('exit', (code, signal) => {
+    exited = { code, signal };
+    const error = new Error(`the MCP server exited before answering (code ${code ?? signal})`);
+    for (const entry of pending.values()) entry.reject(error);
+    pending.clear();
+  });
+  readline.createInterface({ input: child.stdout }).on('line', (line) => { const message = JSON.parse(line); const entry = pending.get(message.id); if (entry) { pending.delete(message.id); entry.resolve(message); } });
+  const request = (method, params) => new Promise((resolve, reject) => {
+    if (exited) return reject(new Error(`the MCP server exited before answering (code ${exited.code ?? exited.signal})`));
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  // close() must resolve even when the server died first (no exit event is left to wait for).
+  return { child, request, close: () => new Promise((resolve) => { if (exited) return resolve(); child.once('exit', resolve); child.stdin.end(); }) };
 }
 
 test('the module exports the preview group with valid tool definitions', () => {
@@ -125,11 +139,18 @@ test('a page reaped while hidden: console and network reads say its output is go
 
 test('the terminal tools reach the terminal service through the same MCP server (ctx.terminals, ctx.requestApproval)', async (t) => {
   const { createTerminalService } = require('../electron/terminal-service.cjs');
-  const TMP = '/private/tmp/claude-501';
+  // The test's own scratch folder and shell follow the platform: on Windows the service resolves the user's shell
+  // (PowerShell, then cmd) and the folder is a Windows path - a macOS shell path leaves the pty without a program
+  // to run, and the file then never finishes.
+  const windows = process.platform === 'win32';
+  const TMP = windows ? path.join(os.tmpdir(), 'claude-501') : '/private/tmp/claude-501';
   fs.mkdirSync(TMP, { recursive: true });
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(TMP, 'agent-tools-terminal-')));
   const terminals = createTerminalService({ resolveOwner: ({ sessionId }) => { if (sessionId === 'thread-1') return folder; throw new Error('Unknown session.'); },
-    shell: '/bin/sh', shellProxy: null, baseEnv: { PATH: '/usr/bin:/bin', HOME: folder, PS1: '$ ' } });
+    shell: windows ? null : '/bin/sh', shellProxy: null,
+    // Windows PowerShell loads its managed engine from its own variables (SystemRoot, PSModulePath, …): a PATH-only
+    // environment dies with 8009001d before the first command. Start from the runner's environment, then isolate.
+    baseEnv: windows ? { ...process.env, HOME: folder, USERPROFILE: folder } : { PATH: '/usr/bin:/bin', HOME: folder, PS1: '$ ' } });
   const approvals = [];
   const host = createAgentToolsHost({ toolsDir: TOOLS_DIR, tmpRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'agent-tools-terminal-')), command: process.execPath, runAsNode: false,
     resolveSession: (id, meta) => ((id ?? meta.threadId) === 'thread-1' ? { id: 'thread-1', cwd: folder } : null),
@@ -138,7 +159,7 @@ test('the terminal tools reach the terminal service through the same MCP server 
   host.provide('preview', (session) => fakePreview(session.id, []));
   await host.start();
   const server = mcp({ ...host.launchEnv(), CODE_DESKTOP_AGENT_SESSION: 'thread-1' });
-  t.after(async () => { server.child.kill(); host.stop(); await terminals.dispose(); fs.rmSync(folder, { recursive: true, force: true }); });
+  t.after(async () => { server.child.kill(); host.stop(); await terminals.dispose(); fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   await server.request('initialize', { protocolVersion: '2025-06-18' });
   const listed = (await server.request('tools/list', {})).result.tools.map((tool) => tool.name);
   for (const name of ['list_terminal_tabs', 'read_terminal', 'run_in_terminal', 'stop_terminal_tab', ...PREVIEW_TOOLS]) assert.ok(listed.includes(name), name);
@@ -152,8 +173,11 @@ test('the terminal tools reach the terminal service through the same MCP server 
   const tabId = /"tab_id":\s*"([^"]+)"/.exec(tabs.content[0].text)?.[1];
   assert.ok(tabId, tabs.content[0].text);
   let output = '';
-  for (let i = 0; i < 20 && !output.includes('agent-tools-ok'); i++) {
-    const read = await call('read_terminal', { tab_id: tabId, wait_for_output_ms: 250 });
+  // A cold Windows PowerShell can take ~5 s to its first prompt (the command sits in the ConPTY buffer and runs when
+  // it arrives), so wait by the clock, not a fixed number of reads (the 5 s cap raced the prompt on Windows).
+  const deadline = Date.now() + 30000;
+  while (!output.includes('agent-tools-ok') && Date.now() < deadline) {
+    const read = await call('read_terminal', { tab_id: tabId, wait_for_output_ms: 500 });
     assert.notEqual(read.isError, true, JSON.stringify(read));
     output = read.content.map((part) => part.text).join('\n');
   }

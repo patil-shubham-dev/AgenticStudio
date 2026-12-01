@@ -1,13 +1,13 @@
-# OpenClaude Desktop Bridge（Chrome 扩展）
+# Agentic Studio Bridge（Chrome 扩展）
 
-让 OpenClaude Desktop 通过 DOM（而不是截图和坐标）读取、操作你在 Chrome 里打开的页面，对应官方的 Claude in Chrome。
+让 Agentic Studio 通过 DOM（而不是截图和坐标）读取、操作你在 Chrome 里打开的页面，对应官方的 Claude in Chrome。
 
 ```
 Chrome 扩展 (claude-ext/, MV3)
   ↕ chrome.runtime.connectNative("com.openclaude.chrome_bridge")
 native host (app/electron/browser/native-host.cjs)   4 字节小端长度 + JSON
   ↕ unix socket  /tmp/openclaude-chrome-bridge-<用户名>/<pid>.sock   同样的帧格式
-OpenClaude Desktop 主进程 (app/electron/browser/bridge-client.cjs)
+Agentic Studio 主进程 (app/electron/browser/bridge-client.cjs)
 ```
 
 消息形状统一为 `{ method, params, tool_use_id }`，`method` 取
@@ -111,7 +111,7 @@ ref 规则：
 ## 在自己的 Chrome 里装上
 
 1. 注册 native host（写入 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.openclaude.chrome_bridge.json`，
-   launcher 放在 `~/Library/Application Support/OpenClaude Desktop/chrome-bridge/native-host.sh`，全部绝对路径）：
+   launcher 放在 `~/Library/Application Support/OpenClaude Desktop/chrome-bridge/native-host.sh`（文件夹保留改名前的名字，全部绝对路径）：
 
    ```bash
    node app/electron/browser/install.cjs

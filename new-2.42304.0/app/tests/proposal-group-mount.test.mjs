@@ -30,7 +30,7 @@ after(async () => { await server?.close(); });
 
 const h = React.createElement;
 const taskId = n => `task_${String(n).padStart(8, '0')}`;
-// What a Codex core reports for OpenClaude Desktop's spawn_task (electron/agent-tools/session.mjs).
+// What a Codex core reports for Agentic Studio's spawn_task (electron/agent-tools/session.mjs).
 const spawn = (n, turnId, extra = {}) => ({ id: `call_${n}`, turnId, type: 'mcpToolCall', server: 'code_desktop', tool: 'spawn_task', status: 'completed',
   arguments: { title: `Task ${n}`, tldr: `Short ${n}`, prompt: `Do task ${n}` },
   result: { content: [{ type: 'text', text: `Noted (position ${n}, task_id: ${taskId(n)}). A chip is showing for the user.` }] }, error: null, ...extra });

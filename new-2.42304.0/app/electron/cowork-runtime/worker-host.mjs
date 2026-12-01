@@ -6,7 +6,7 @@ export class CoworkWorkerHost extends EventEmitter {
   constructor({ fork }) { super(); this.fork = fork; this.child = null; this.pending = new Map(); }
   ensureChild() {
     if (this.child) return;
-    const child = this.fork(fileURLToPath(new URL('./runtime-worker.mjs', import.meta.url)), [], { serviceName: 'OpenClaude Cowork', stdio: 'pipe', allowLoadingUnsignedLibraries: true });
+    const child = this.fork(fileURLToPath(new URL('./runtime-worker.mjs', import.meta.url)), [], { serviceName: 'Agentic Studio Cowork', stdio: 'pipe', allowLoadingUnsignedLibraries: true });
     this.child = child;
     // Drain diagnostics without writing credentials or user data to host logs.
     child.stdout?.on('data', () => {}); child.stderr?.on('data', () => {});

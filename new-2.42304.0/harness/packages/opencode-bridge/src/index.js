@@ -18,12 +18,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { LineTransport, RpcError, METHOD_NOT_FOUND, INVALID_PARAMS, invalidParams } from './transport.js'
 import { coreSettingDefs, coreSettingValue, coreSettingsEnv, coreSettingsView, storedCoreSettings } from './core-settings.js'
 import { AgentServer, readServiceRegistration } from './server.js'
 import { BridgeConfig, readJson, toCodexMcp, toOpencodeMcp, writeAtomic } from './config.js'
 import { appToolsServer, appToolsPrefix, SESSION_ARG } from './app-tools.js'
+import { ClientMcpHost } from './client-mcp.js'
 import { ThreadStore } from './store.js'
 import { ModelCatalog, providersFromV2, splitModel, variantOf, workingWindow } from './models.js'
 import { V2Stream, configFromV2, httpRateLimit, listFromV2, messagesFromV2, providerListFromV2, rulesToV2, sessionFromV2, statusesFromV2, unwrap } from './v2.js'
@@ -90,6 +91,45 @@ export function commandHint(hints) {
   if (list.includes('$ARGUMENTS')) return '[arguments]'
   const numbered = list.map((hint) => /^\$(\d+)$/.exec(hint)?.[1]).filter(Boolean).map(Number).sort((a, b) => a - b)
   return numbered.length ? [...new Set(numbered)].slice(0, 6).map((n) => `[arg${n}]`).join(' ') : ''
+}
+
+/**
+ * A prompt POST that failed before it became a turn → the RpcError
+ * thread/startTurn rejects with. The message says what happened and the one
+ * action that fixes it; codexErrorInfo lets the app show the matching state
+ * (sign-in, rate limit, retry) instead of a generic failure. An RpcError the
+ * bridge raised itself (a refused attachment, an empty message) passes
+ * through untouched.
+ */
+export function promptFailure(flavor, error) {
+  if (error instanceof RpcError) return error
+  const name = flavor?.name ?? 'The model service'
+  const message = (typeof error?.message === 'string' && error.message.trim()) || `${name} did not accept the message.`
+  const status = Number.isInteger(error?.status) ? error.status : null
+  const fail = (text, codexErrorInfo, extra) => new RpcError(-32000, text, { codexErrorInfo, ...extra })
+  // The free tier's own wait (17 h 06 min on 2.x): it recovers on its own.
+  if (status === 429) {
+    const limited = httpRateLimit(error)
+    if (limited) return fail(limited.message, limited.codexErrorInfo)
+  }
+  // No credential, a revoked key, or a provider that refuses this account:
+  // signing in or adding a key fixes it, as does a model that needs neither.
+  if (status === 401 || status === 403) {
+    return fail(`${message} — sign in or add an API key for this model's provider in Settings › General › Account, or choose a model that doesn't need one.`, 'unauthorized')
+  }
+  // Out of balance: a top-up, not a limit that resets.
+  if (status === 402) return fail(`${message} — the provider account is out of credit; top it up or choose another model.`, 'usageLimitExceeded', { additionalDetails: 'BILLING' })
+  if (status === 408) return fail(`${message} — the provider timed out; try again.`, { httpConnectionFailed: { httpStatusCode: 408 } })
+  if (status === 529 || (status === 503 && /overload/i.test(message))) {
+    return fail(`${message} — the provider is overloaded; try again in a moment.`, 'serverOverloaded')
+  }
+  if (status !== null && status >= 500) return fail(`${message} — the provider had a server error; try again in a moment.`, 'internalServerError')
+  // 400 / 404 (an unknown model) / 413 / 422: the provider rejected the request.
+  if (status !== null && status >= 400) return fail(`${message} — the request was rejected; pick another model, then try again.`, 'badRequest')
+  // No HTTP answer at all: the provider or the local server is unreachable.
+  const transport = status === null && (error?.name === 'APIError' || /ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|socket hang up|fetch failed|network error|Unable to connect/i.test(message))
+  if (transport) return fail(`${message} — check that the provider is reachable, then try again.`, { httpConnectionFailed: { httpStatusCode: null } })
+  return fail(`${message} — try again.`, 'other')
 }
 
 /** account/login/start codeDesktop.inputs: answers to an OAuth method's prompts, short strings keyed by prompt key. */
@@ -195,6 +235,12 @@ export function capabilitiesFor(flavor) {
     // The agent sends every MCP tool definition with each model request and reads the list again on tools/list_changed:
     // OpenClaude Desktop's long, rarely used tool groups wait behind its load_tools tool (core-registry.mjs deferAppTools).
     deferAppTools: true,
+    // The bridge can run this core as plain chat (CODE_DESKTOP_CHAT_MODE=plain): no app-tools MCP server, no tool
+    // definitions on the spawned server's generated agent, and every permission/tool ask refused. The app's default
+    // path for this core is plain; tools stay available by asking for tools mode explicitly.
+    plainChat: true,
+    // codeDesktop/models/refresh drops the catalog cache before answering model/list (Settings › Cores' Refresh models).
+    modelRefresh: true,
     unsupportedMethods: ['thread/rollback', 'thread/backgroundTerminals/terminate'],
     agent: flavor.id,
   }
@@ -271,12 +317,18 @@ export class Bridge {
     this.stateDir = stateDir
     this.env = env
     this.log = log
+    this.userMessageTimeoutMs = USER_MESSAGE_TIMEOUT_MS
+    // Plain chat is an explicit mode, not a guess from the flavor or the model: the bridge is a text pipe with no
+    // tools. The app sets it for cores whose descriptor advertises plainChat (the default path); tests and the old
+    // behavior keep tools unless asked for plain.
+    this.plainChat = env.CODE_DESKTOP_CHAT_MODE === 'plain'
     fs.mkdirSync(stateDir, { recursive: true })
-    this.config = new BridgeConfig({ flavor, stateDir, env })
+    this.config = new BridgeConfig({ flavor, stateDir, env, plainChat: this.plainChat })
     // Generated-config folders of workflow runners that are gone (config.js runnerDir).
     if (!this.config.runnerDir) sweepRunnerFolders(stateDir)
     // OpenClaude Desktop's own tools server (app-tools.js; registered by the config overlay), or null.
-    this.appTools = appToolsServer(env)
+    // Plain chat never registers it: no broker, no tool definitions, no calls that would need a card.
+    this.appTools = this.plainChat ? null : appToolsServer(env)
     this.store = new ThreadStore(stateDir)
     this.settingsFile = path.join(stateDir, 'settings.json')
     this.catalog = new ModelCatalog(() => this.fetchProviders(), { rank: (provider) => providerRank(provider, this.credentialContext()) })
@@ -301,6 +353,8 @@ export class Bridge {
     this.accountRetry = null
     this.oauthCallbacks = new OAuthCallbacks({ log })
     this.server = null
+    // Attached-service client MCP hosts (client-mcp.js), one per folder the app's tools serve.
+    this.clientMcpHosts = new Map()
     this.closed = false
     // $TMPDIR (canonical); /tmp is added by sandboxPolicy unless the client excludes it.
     this.tmpRoots = [...new Set([env.TMPDIR, os.tmpdir()].filter(Boolean).map((dir) => { try { return fs.realpathSync(dir) } catch { return null } }).filter(Boolean))]
@@ -378,6 +432,33 @@ export class Bridge {
 
   /** The running service's registration, if the flavor attaches to one (tests stub this). */
   serviceRegistration() { return readServiceRegistration(this.flavor) }
+
+  // On an attached service the generated config layer is never written, so the app's own MCP server (preview/browser,
+  // terminals, files) is unknown to it. Host it over the experimental client-mcp WebSocket instead, one per folder.
+  ensureClientMcp(directory) {
+    if (!this.server?.attached || !this.appTools || this.closed) return
+    if (typeof directory !== 'string' || !directory || this.clientMcpHosts.has(directory)) return
+    const host = new ClientMcpHost({
+      url: this.server.url, username: this.server.username, password: this.server.password,
+      name: this.appTools.name, directory, server: this.appTools, env: this.env,
+      sessionFor: (dir) => this.activeRootIn(dir), log: (line) => this.log(line),
+    })
+    this.clientMcpHosts.set(directory, host)
+    // Hosting the app's tools is an enhancement: a failure here must never break opening or creating a session.
+    try { host.start() } catch (error) { this.log(`client-mcp ${this.appTools.name}: ${error?.message}`) }
+  }
+
+  /** The root thread currently running a turn in the folder: the session a client-mcp tool call acts for. */
+  activeRootIn(directory) {
+    for (const thread of this.threads.values()) if (thread.cwd === directory && (thread.busy || thread.activeTurn)) return thread.rootThread.id
+    for (const child of this.children.values()) if (child.cwd === directory && (child.busy || child.activeTurn)) return child.rootThread.id
+    return null
+  }
+
+  stopClientMcp() {
+    for (const host of this.clientMcpHosts.values()) host.stop()
+    this.clientMcpHosts.clear()
+  }
 
   serverEnv() {
     const p = this.flavor.envPrefix
@@ -547,6 +628,7 @@ export class Bridge {
 
   serverExited(info) {
     this.log(`${this.flavor.name} exited (${info.signal ?? info.code})`)
+    this.stopClientMcp()
     // Its workflow runs ended with it (MiMo's list keeps them running: projected as interrupted, resumable).
     this.liveWorkflows.clear()
     // The 2.x stream state (executions in flight, per-session selections) ended with it too; a restarted
@@ -554,8 +636,14 @@ export class Bridge {
     this.v2.reset()
     for (const thread of [...this.threads.values(), ...this.children.values()]) thread.workflowHeld?.clear()
     for (const thread of [...this.threads.values(), ...this.children.values()]) {
+      // A prompt that had not become a turn yet would otherwise wait out its timeout: fail it now. Sending
+      // the message again restarts the server (bounded) and starts a fresh turn.
+      for (const expectation of [...thread.expect]) {
+        expectation.reject?.(new RpcError(-32000, `${this.flavor.name} stopped before it accepted the message — send it again to restart ${this.flavor.name}.`, { codexErrorInfo: 'other' }))
+      }
+      thread.expect.length = 0
       if (!thread.activeTurn && !thread.busy) continue
-      thread.turnError = { message: `${this.flavor.name} stopped while this turn was running.`, codexErrorInfo: 'other', additionalDetails: null, misalignment: null }
+      thread.turnError = { message: `${this.flavor.name} stopped while this turn was running — send the message again to restart ${this.flavor.name}.`, codexErrorInfo: 'other', additionalDetails: null, misalignment: null }
       thread.forceStatus = 'interrupted'
       thread.finishTurn()
     }
@@ -564,6 +652,7 @@ export class Bridge {
   // After an SSE (re)connection: reload every live thread's history so nothing is missed.
   resync() {
     for (const thread of [...this.threads.values(), ...this.children.values()]) {
+      this.ensureClientMcp(thread.cwd)
       void thread.reload().catch((error) => this.log(`resync ${thread.id}: ${error?.message || error}`))
     }
   }
@@ -742,9 +831,25 @@ export class Bridge {
   // ------------------------------------------------------------------ threads
 
   async normalizeCwd(cwd) {
-    const value = typeof cwd === 'string' && cwd ? cwd : this.homeDir()
-    if (!path.isAbsolute(value)) throw invalidParams(`cwd must be absolute: ${value}`)
-    try { return fs.realpathSync(value) } catch { return value }
+    // The selected workspace is authoritative: never substitute the home folder. A session created without a
+    // folder runs wherever the server defaults, outside the folder the user picked, so a missing cwd is an
+    // error the app must fix, not a fallback. A folder that is gone, is not a directory, or cannot be read is
+    // refused with the path the user chose, before any session or tool runs there.
+    if (typeof cwd !== 'string' || !cwd) throw invalidParams('cwd is required: choose a workspace folder for this session')
+    if (!path.isAbsolute(cwd)) throw invalidParams(`cwd must be absolute: ${cwd}`)
+    let real
+    try { real = fs.realpathSync(cwd) } catch (error) {
+      throw invalidParams(`The workspace folder is unavailable: ${cwd} (${error?.code ?? error?.message ?? 'unknown error'}). Choose a folder to continue.`)
+    }
+    let stat
+    try { stat = fs.statSync(real) } catch (error) {
+      throw invalidParams(`The workspace folder is unavailable: ${cwd} (${error?.code ?? error?.message ?? 'unknown error'}). Choose a folder to continue.`)
+    }
+    if (!stat.isDirectory()) throw invalidParams(`The workspace folder is not a directory: ${cwd}. Choose a folder to continue.`)
+    try { fs.accessSync(real, fs.constants.R_OK | fs.constants.X_OK) } catch (error) {
+      throw invalidParams(`The workspace folder cannot be read: ${cwd} (${error?.code ?? error?.message ?? 'unknown error'}). Choose a folder to continue.`)
+    }
+    return real
   }
 
   async openThread(id) {
@@ -761,6 +866,7 @@ export class Bridge {
       const thread = new LiveThread(this, { info })
       await Promise.all([thread.reload(), this.loadCompaction(thread.cwd).catch(() => {})])
       this.threads.set(id, thread)
+      this.ensureClientMcp(thread.cwd)
       thread.permission = applyPermissionParams(this.store.get(id).permission ?? defaultPermission(), {})
       thread.tools = this.store.get(id).tools ?? null
       thread.dynamicWorkflows = this.store.get(id).dynamicWorkflows === true
@@ -778,9 +884,15 @@ export class Bridge {
     // front: nobody sees its title, and OpenCode and MiMo would spend a model request generating one per agent
     // (SessionPrompt.ensureTitle skips a session created with a title).
     const workflowAgent = this.clientName === WORKFLOW_CLIENT
-    const body = workflowAgent ? { title: WORKFLOW_TITLE } : {}
+    const v2 = this.serverGeneration() === 'v2'
+    // 2.x creates the session in the folder named by location.directory; without it the server
+    // picks its own default (the home folder), so the session's tools would leave the workspace.
+    const body = {
+      ...(workflowAgent ? { title: WORKFLOW_TITLE } : {}),
+      ...(v2 ? { location: { directory: cwd } } : {}),
+    }
     const [info] = await Promise.all([
-      this.serverGeneration() === 'v2'
+      v2
         ? this.api('POST', '/api/session', { body }).then((created) => {
             const session = sessionFromV2(created, cwd)
             if (!session) throw new RpcError(-32000, `${this.flavor.name} did not return the new session.`)
@@ -796,6 +908,7 @@ export class Bridge {
     const thread = new LiveThread(this, { info })
     thread.projector.load([])
     this.threads.set(info.id, thread)
+    this.ensureClientMcp(thread.cwd)
     if (typeof params.developerInstructions === 'string' && params.developerInstructions.trim()) thread.custom.developer = params.developerInstructions.trim()
     await thread.applyParams(params, { initial: true })
     return thread
@@ -973,6 +1086,9 @@ export class Bridge {
       ? new LiveThread(this, { info: { ...info, id, parentID: actor.sessionID, title: this.store.get(id).agentLabel ?? actor.actorID }, actor: actor.actorID })
       : new LiveThread(this, { info })
     await thread.reload()
+    // A restored/read session is a live thread from now on: host the app's tools for its folder too (openThread does),
+    // so the first turn after an app restart already sees code_desktop_* instead of only after a resume.
+    this.ensureClientMcp(thread.cwd)
     return thread
   }
 
@@ -1277,6 +1393,7 @@ export class Bridge {
     if (busy || !this.server) return this.reloadConfig()
     const old = this.server
     this.stopEvents?.()
+    this.stopClientMcp()
     this.server = null
     await old.stop()
     this.configReloaded()
@@ -1357,6 +1474,15 @@ export class Bridge {
       }
       case 'initialized': return {}
       case 'model/list': {
+        const config = await this.mergedConfig(this.homeDir())
+        const compaction = this.compactionOf(this.homeDir(), config)
+        return { data: await this.catalog.codexModels(config.model, { windowOf: (entry) => this.windowFor(entry, null, compaction) }), nextCursor: null }
+      }
+      // Settings › Cores' Refresh models: drop the 30 s catalog cache and read the provider list again. A provider
+      // that fails is left out of this answer (the request rejects), so the UI keeps its old list instead of showing
+      // an empty menu; the cache is rebuilt by the next load.
+      case 'codeDesktop/models/refresh': {
+        this.catalog.invalidate()
         const config = await this.mergedConfig(this.homeDir())
         const compaction = this.compactionOf(this.homeDir(), config)
         return { data: await this.catalog.codexModels(config.model, { windowOf: (entry) => this.windowFor(entry, null, compaction) }), nextCursor: null }
@@ -2857,6 +2983,7 @@ export class Bridge {
 
   async stop() {
     this.closed = true
+    this.stopClientMcp()
     this.oauthCallbacks.close()
     this.stopEvents?.()
     for (const thread of this.threads.values()) thread.close('OpenClaude Desktop core stopped.')
@@ -2994,7 +3121,10 @@ export class LiveThread {
     this.id = info.id
     this.root = root
     this.parent = parent
-    this.cwd = info.directory ?? bridge.store.get(info.id).cwd ?? bridge.homeDir()
+    this.cwd = info.directory ?? bridge.store.get(info.id).cwd
+    // A session with no folder has no workspace to isolate it to; using the home folder here would
+    // silently widen every file tool beyond what the user selected.
+    if (typeof this.cwd !== 'string' || !this.cwd) throw invalidParams(`Session ${info.id} has no workspace folder.`)
     const meta = bridge.store.get(info.id)
     this.askDiffs = new Map()
     /** "Allow for this session" answers given on this (root) thread's cards (policy.js sessionGrant); dropped on a mode change. */
@@ -3056,18 +3186,19 @@ export class LiveThread {
   async messages() {
     if (this.bridge.serverGeneration() === 'v2') {
       // 2.x pages its listing (order asc, a cursor per page): walk it whole, then flatten into what the
-      // projector loads (v2.js messagesFromV2).
+      // projector loads (v2.js messagesFromV2). A cursor already carries the first page's filters and order,
+      // so later pages send only their cursor: 2.x answers 400 "Cursor cannot be combined with order" otherwise.
       const rows = []
       let cursor
       for (let page = 0; page < 1000; page++) {
-        const body = await this.bridge.api('GET', `/api/session/${encodeURIComponent(this.sessionID)}/message`, { query: { order: 'asc', ...(cursor ? { cursor } : {}) } })
+        const body = await this.bridge.api('GET', `/api/session/${encodeURIComponent(this.sessionID)}/message`, { query: cursor ? { cursor } : { order: 'asc' } })
         const listing = unwrap(body)
         const data = Array.isArray(listing) ? listing : Array.isArray(listing?.data) ? listing.data : []
         rows.push(...data)
         // The cursor sits beside the rows — on the response itself, or one {location, data} envelope deeper.
         const marks = (isRecord(listing) && isRecord(listing.cursor) && listing.cursor) || (isRecord(body) && isRecord(body.cursor) && body.cursor) || null
         const next = typeof marks?.next === 'string' ? marks.next : undefined
-        if (!next) break
+        if (!next || next === cursor) break
         cursor = next
       }
       return messagesFromV2(rows, this.sessionID)
@@ -3314,6 +3445,9 @@ export class LiveThread {
    */
   rules(extra = [], userRules = []) {
     const root = this.rootThread
+    // Plain chat runs no tools at all: one deny-all ruleset whatever the mode, tool selection or user config says.
+    // On 2.x rulesToV2 turns it into asks and onPermission refuses each one, so the session still never asks a person.
+    if (this.bridge.plainChat) return [{ permission: '*', pattern: '*', action: 'deny' }]
     const deny = [...denyRules(root.tools, this.bridge.flavor), ...this.bridge.disabledSkills().map((name) => ({ permission: 'skill', pattern: name, action: 'deny' }))]
     const flavor = this.bridge.flavor
     // MiMo's own `workflow` tool only when Dynamic workflows run on its engine (Permission.disabled drops a `*` deny).
@@ -3459,13 +3593,23 @@ export class LiveThread {
     this.agentRun = { model: configured, variant: typeof entry.variant === 'string' && entry.variant ? entry.variant : null }
   }
 
+  /**
+   * A 2.x prompt body: one text plus files as {uri, name} (v2/live.js promptInputV2). v2 reads and sniffs the file
+   * itself, so only file: and data: URIs are taken; a web image address is refused rather than fetched by the bridge.
+   * The model/agent ride on the session, synced per turn.
+   */
+  v2PromptBody(parts) {
+    const text = parts.filter((part) => part.type === 'text').map((part) => part.text ?? '').join('\n')
+    const files = parts.filter((part) => part.type === 'file').map((part) => {
+      const uri = String(part.url ?? '')
+      if (!/^(file:|data:)/i.test(uri)) throw invalidParams(`${this.bridge.flavor.name} 2.x takes attachments as files or data: URLs, not web addresses.`)
+      return { uri, name: part.filename || 'file' }
+    })
+    return { text, ...(files.length ? { files } : {}) }
+  }
+
   promptBody(parts, { format } = {}) {
-    if (this.bridge.serverGeneration() === 'v2') {
-      // A 2.x prompt is {text} — the model/agent ride on the session, synced per turn. Its attachment wire
-      // shape is unmeasured (stage D): refused up front instead of silently dropped.
-      if (parts.some((part) => part.type !== 'text')) throw invalidParams(`Attachments aren't supported on ${this.bridge.flavor.name} 2.x turns yet — send the text alone.`)
-      return { text: parts.filter((part) => part.type === 'text').map((part) => part.text ?? '').join('\n') }
-    }
+    if (this.bridge.serverGeneration() === 'v2') return this.v2PromptBody(parts)
     const model = splitModel(this.turnModel() ?? '')
     const variant = this.variant()
     return { parts, ...(model ? { model: { providerID: model.providerID, modelID: model.modelID } } : {}), agent: this.agentName(), ...(variant ? { variant } : {}), ...(format ? { format } : {}) }
@@ -3494,8 +3638,8 @@ export class LiveThread {
     const timer = setTimeout(() => {
       const index = this.expect.indexOf(expectation)
       if (index >= 0) this.expect.splice(index, 1)
-      expectation.reject?.(new RpcError(-32000, `${this.flavor.name} did not accept the message.`))
-    }, USER_MESSAGE_TIMEOUT_MS)
+      expectation.reject?.(new RpcError(-32000, `${this.flavor.name} did not accept the message. Try again — if it keeps happening, reconnect from Settings › Cores.`, { codexErrorInfo: 'other' }))
+    }, this.bridge.userMessageTimeoutMs ?? USER_MESSAGE_TIMEOUT_MS)
     try {
       if (this.bridge.serverGeneration() === 'v2') {
         // The 2.x POST answers with the turn's user item itself (measured: 20–35 ms; 1.x relied on the event
@@ -3519,11 +3663,9 @@ export class LiveThread {
     if (index >= 0) {
       const [entry] = this.expect.splice(index, 1)
       // A 2.x 429 on the turn's own POST (the request never became a turn) says when the free tier renews:
-      // the app's usage limit, never a verdict on the model (v2.js httpRateLimit).
-      const limited = this.bridge.serverGeneration() === 'v2' ? httpRateLimit(error) : null
-      entry.reject?.(error instanceof RpcError ? error : limited
-        ? new RpcError(-32000, limited.message, { codexErrorInfo: limited.codexErrorInfo })
-        : new RpcError(-32000, error?.message || String(error)))
+      // the app's usage limit, never a verdict on the model (v2.js httpRateLimit). Every other failure says
+      // what happened and what to do next (promptFailure).
+      entry.reject?.(promptFailure(this.flavor, error))
       return
     }
     // The request failed after its turn started (a command or summarize): the turn shows it.
@@ -3560,9 +3702,9 @@ export class LiveThread {
       // 2.x's prompt body has no output format (stage D): refused before the turn starts.
       throw invalidParams(`Structured output isn't supported on ${this.bridge.flavor.name} 2.x yet.`)
     }
+    // Validated before anything is sent (and before the session sync), so a refused attachment leaves no state.
+    const v2Body = this.bridge.serverGeneration() === 'v2' ? this.v2PromptBody(parts) : null
     if (this.bridge.serverGeneration() === 'v2') {
-      // Attachments are refused before anything is sent, so a refused turn leaves no session state behind.
-      if (parts.some((part) => part.type !== 'text')) throw invalidParams(`Attachments aren't supported on ${this.bridge.flavor.name} 2.x turns yet — send the text alone.`)
       // The 2.x session runs what its model/agent say (the prompt body carries neither): synced here, so the
       // composer's pick and the resolved agent hold for this turn.
       const selected = splitModel(this.turnModel() ?? '')
@@ -3580,10 +3722,8 @@ export class LiveThread {
       if (command) {
         const args = firstText.replace(new RegExp(`^\\s*/${command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b\\s*`), '')
         if (this.bridge.serverGeneration() === 'v2') {
-          // 2.x commands: {name, text} — no model/agent/parts on the body (the session's hold). Attachments
-          // in a command are refused like a prompt's.
-          if (parts.some((part) => part.type !== 'text')) throw invalidParams(`Attachments aren't supported on ${this.bridge.flavor.name} 2.x commands yet.`)
-          info = await this.post('command', params.input, `/api/session/${encodeURIComponent(this.sessionID)}/command`, { name: command, text: args })
+          // 2.x commands: {name, text, files?} — no model/agent/parts on the body (the session's hold).
+          info = await this.post('command', params.input, `/api/session/${encodeURIComponent(this.sessionID)}/command`, { name: command, text: args, ...(v2Body.files ? { files: v2Body.files } : {}) })
         } else {
           const model = this.turnModel() ?? ''
           const variant = this.variant()
@@ -3877,6 +4017,13 @@ export class LiveThread {
       if (known || this.repairing?.has(info.id)) return
       const expectation = this.expect.shift()
       if (expectation) {
+        // Aborted while its prompt was in flight: the turn never starts, and the caller's startTurn rejects
+        // instead of announcing a turn the user already stopped.
+        if (this.interrupted && expectation.kind !== 'compaction') {
+          this.interrupted = false
+          expectation.reject?.(new RpcError(-32000, 'Turn interrupted.'))
+          return
+        }
         if (expectation.kind === 'steer') this.turnOf.set(info.id, this.activeTurn?.id ?? info.id)
         else {
           this.turnOf.set(info.id, info.id)
@@ -4347,6 +4494,8 @@ export class LiveThread {
 
   async onPermission(request) {
     const root = this.rootThread
+    // Plain chat: no tool call may ever wait for a person. Refuse the ask outright (2.x turns the deny rule into an ask).
+    if (this.bridge.plainChat) return this.bridge.permissionReply(this.sessionID, request.id, 'reject', 'Plain chat has no tools.', this.cwd)
     // MiMo asks before it publishes the call's input: wait briefly for the running state.
     const hasInput = (candidate) => candidate && Object.keys(candidate.state?.input ?? {}).length > 0
     let part = this.toolPartFor(request.tool?.callID)
@@ -4474,6 +4623,9 @@ export class LiveThread {
 
   async onQuestion(request) {
     const root = this.rootThread
+    // Plain chat: the model has no question tool, but an attached service's own agent might. Answer as unattended
+    // instead of opening a card nobody should see, so the turn continues.
+    if (this.bridge.plainChat) return this.answerUnattended(request)
     let part = this.toolPartFor(request.tool?.callID)
     for (let attempt = 0; !part && request.tool?.callID && attempt < 20; attempt++) { await sleep(25); part = this.toolPartFor(request.tool.callID) }
     const turnId = root.activeTurn?.id ?? this.turnOf.get(part?.messageID) ?? ''
@@ -4559,7 +4711,10 @@ export class LiveThread {
 
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.pdf': 'application/pdf', '.svg': 'image/svg+xml' }
 const mimeOf = (file, fallback) => MIME[path.extname(file).toLowerCase()] ?? fallback
-const pathUrl = (file) => 'file://' + encodeURI(file).replace(/#/g, '%23').replace(/\?/g, '%3F')
+// A local path as the file: URL OpenCode 2.x reads itself. pathToFileURL is the one form both platforms accept:
+// on Windows 'file://' + encodeURI('C:\...') yields 'file://C:%5C...' (rejected: Invalid attachment URI) and
+// keeps backslashes; macOS paths only worked by accident because they begin with '/'. It also escapes '#' and '?'.
+const pathUrl = (file) => pathToFileURL(file).href
 
 /**
  * OpenCode's session.status {type:'retry', attempt, message, action?, next} (session/retry.ts, processor.ts): the

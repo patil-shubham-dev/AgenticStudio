@@ -17,7 +17,7 @@ test('launch args: the provider table once saved, custom-only model settings, an
   const custom = { mode: 'custom', baseURL: 'https://relay.example.com/v1/', models: ['relay-a', 'relay-b'] };
   const args = pairs(codexLaunchArgs(custom, { catalogPath: '/Users/me/Library/Application Support/OpenClaude Desktop/codex/model-catalog.json' }));
   assert.deepEqual(args, [
-    'model_providers.codedesktop={name="OpenClaude Desktop",base_url="https://relay.example.com/v1",env_key="CODE_DESKTOP_CODEX_API_KEY",wire_api="responses"}',
+    'model_providers.codedesktop={name="Agentic Studio",base_url="https://relay.example.com/v1",env_key="CODE_DESKTOP_CODEX_API_KEY",wire_api="responses"}',
     'shell_environment_policy.set.CODE_DESKTOP_CODEX_API_KEY=""',
     'model_provider="codedesktop"',
     'model="relay-a"',

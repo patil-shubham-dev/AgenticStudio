@@ -69,7 +69,7 @@ test("bad packs are refused with a reason", async () => {
   await assert.rejects(packs.inspect(makePack(path.join(root, "deepseek"), { core: { id: "deepseek" } })), /built-in core/);
   await assert.rejects(packs.inspect(makePack(path.join(root, "bad-id"), { core: { id: "Bad Id" } })), /core id/);
   await assert.rejects(packs.inspect(makePack(path.join(root, "escape"), { core: { bridge: { script: "../outside.mjs" } } })), /bridge script is missing/);
-  await assert.rejects(packs.inspect(makePack(path.join(root, "future"), { extra: { format: 2 } })), /newer OpenClaude Desktop/);
+  await assert.rejects(packs.inspect(makePack(path.join(root, "future"), { extra: { format: 2 } })), /newer Agentic Studio/);
   const linked = makePack(path.join(root, "linked"));
   fs.symlinkSync("/etc/hosts", path.join(linked, "hosts"));
   await assert.rejects(packs.inspect(linked), /symbolic links/);

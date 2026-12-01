@@ -241,7 +241,7 @@ test('the host row keeps its interactive-view note for an MCP App it cannot show
   const item = forecastCall({ codeDesktop: { mcpApp: { serverName: 'weather' } } });
   const html = renderToStaticMarkup(h(Session.SourceMessage, { item, sessionKey: 's1', cwd: '/work', transcriptView: 'verbose' }));
   assert.match(html, /source-generic-step/);
-  assert.match(html, /data-mcp-app=""[^>]*>This connector also has an interactive view, which OpenClaude Desktop can’t show yet\./);
+  assert.match(html, /data-mcp-app=""[^>]*>This connector also has an interactive view, which Agentic Studio can’t show yet\./);
   assert.doesNotMatch(html, /data-mcp-app-row/);
 });
 

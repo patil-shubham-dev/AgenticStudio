@@ -1,6 +1,6 @@
 <div align="center">
 
-# OpenClaude Desktop
+# Agentic Studio
 
 ### A 1:1 open-source recreation of Claude Desktop, running the AI you choose
 
@@ -15,7 +15,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-dark-en.png">
-  <img src="docs/images/session-en.png" alt="OpenClaude Desktop" width="100%">
+  <img src="docs/images/session-en.png" alt="Agentic Studio" width="100%">
 </picture>
 
 </div>
@@ -80,7 +80,7 @@ cd ../app && npm install
 npm run package
 ```
 
-The app lands in `OpenClaudeDesktop/releases/OpenClaude Desktop-darwin-arm64/`; drag it into Applications. To try it without packaging, run `npm run build && npm start` in `app/`.
+The app lands in `OpenClaudeDesktop/releases/Agentic Studio-darwin-arm64/`; drag it into Applications. To try it without packaging, run `npm run build && npm start` in `app/`.
 
 > Building needs the `reference/` assets (fonts, icons), which aren't in this repository. In mainland China, `npm config set registry https://registry.npmmirror.com` speeds up `npm install`.
 
@@ -90,7 +90,7 @@ On first launch, pick a core and connect a model (an official API key, or any en
 
 - **The core never connects**: usually Node.js is older than 22.19. Run `node -v`, then `brew upgrade node`.
 - **What does it cost?** The app is free; you pay your provider for what you use (Settings › Usage).
-- **Where is my data?** On your Mac: `~/Library/Application Support/OpenClaude Desktop/` and, for DeepSeek, `~/.dsh/`. Only the conversation goes to the provider you chose.
+- **Where is my data?** On your Mac: `~/Library/Application Support/OpenClaude Desktop/` (the folder keeps its pre-rename name) and, for DeepSeek, `~/.dsh/`. Only the conversation goes to the provider you chose.
 
 ## For contributors
 
@@ -100,4 +100,4 @@ On first launch, pick a core and connect a model (an official API key, or any en
 
 [MIT](LICENSE).
 
-> **Disclaimer**: OpenClaude Desktop is an unofficial community project, not affiliated with or endorsed by Anthropic. "Claude" is a trademark of Anthropic, used only to describe the interface.
+> **Disclaimer**: Agentic Studio is an unofficial community project, not affiliated with or endorsed by Anthropic. "Claude" is a trademark of Anthropic, used only to describe the interface.

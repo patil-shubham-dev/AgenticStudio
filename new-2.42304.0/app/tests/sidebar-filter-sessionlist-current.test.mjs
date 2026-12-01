@@ -39,6 +39,7 @@ before(async () => {
   M.sectionControls = await load('/src/generated/sidebar-sections/section-filter-controls.mjs');
   M.viewTabs = await load('/src/generated/view-tabs/shared-frame-BfjMqbuN.js');
   M.palette = await load('/src/source-sidebar-palette.jsx');
+  M.prefs = await load('/src/side-chat-rows-preference.mjs');
 });
 after(async () => {
   await server?.close();
@@ -170,6 +171,45 @@ test('SourceCodeSidebarFilter (_U + vU): CB span, aU trigger on the lazy menu ha
   assert.deepEqual(focused, ['heading']);
   assert.equal(store.getState().overflowMenuOpen, false);
   f.close();
+});
+
+// ---------------------------------------------------------------- E81: Show › Side chats
+test('E81 Show › Side chats: offered only for a /btw-capable core, after the generated menu, and it writes the official flag', () => {
+  const cap = { capabilities: { btwChildSessions: true } };
+  const props = { handle: {}, open: true, onOpenChange() {}, preferences: { groupBy: 'none' } };
+  // No core, or one without the capability: the generated content is the whole popup child, as it is today.
+  for (const engine of [undefined, { capabilities: { btwChildSessions: false } }]) {
+    const popup = fixture(M.filter.SessionListFilterMenu, { ...props, engine }).tree.props.children;
+    assert.equal(popup.props.children.type, M.view.CurrentSidebarFilterContent);
+  }
+  M.prefs.writeSideChatRows(false, null);
+  try {
+    const f = fixture(M.filter.SessionListFilterMenu, { ...props, engine: cap });
+    const children = () => f.tree.props.children.props.children;
+    const [content, separator, item] = children();
+    assert.equal(content.type, M.view.CurrentSidebarFilterContent);
+    assert.equal(separator.type, M.viewTabs.CdsDropdown.Separator);
+    assert.equal(item.type, M.viewTabs.CdsDropdown.Item);
+    assert.deepEqual([item.props.checked, item.props.keepOpen], [false, true]);
+    assert.deepEqual([item.props.children.props.defaultMessage, item.props.children.props.id], ['Side chats', 't9g/H2fK6D']);
+    item.props.onClick({ detail: 0 });
+    f.render();
+    assert.equal(children()[2].props.checked, true);
+    assert.equal(M.prefs.readSideChatRows(null), true, 'the official fallback key holds the flag');
+    children()[2].props.onClick({ detail: 0 });
+    f.render();
+    assert.equal(children()[2].props.checked, false);
+    assert.equal(M.prefs.readSideChatRows(null), false);
+    f.close();
+  } finally { M.prefs.writeSideChatRows(false, null); }
+  // The heading trigger hands the menu the same core the list itself reads.
+  const list = { ownerDocument: { body: {}, activeElement: null }, querySelector: () => null };
+  const host = fixture(M.filter.SourceCodeSidebarFilter, { preferences: { groupBy: 'project' }, listRef: { current: list }, engine: cap });
+  host.flush();
+  host.tree.props.children[0].props.children.props.children.props.onFocusCapture();
+  host.render();
+  assert.equal(host.tree.props.children[1].props.engine, cap);
+  host.close();
 });
 
 test('SSR: the Sessions heading carries the original trigger once; the menu body is not rendered until it is asked for', () => {

@@ -145,7 +145,7 @@ test('git failures keep the IPC messages and map to the official categories', as
   const cases = [
     ['missing', Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }), 'Git is required to use a worktree.', 'git_not_found'],
     ['xcrun stub', execError({ code: 1, stderr: 'xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)' }), 'Git is required to use a worktree.', 'git_not_found'],
-    ['exec_blocked', Object.assign(new Error('spawn git EACCES'), { code: 'EACCES' }), 'Your system blocked OpenClaude Desktop from running Git.', 'git_startup_failed'],
+    ['exec_blocked', Object.assign(new Error('spawn git EACCES'), { code: 'EACCES' }), 'Your system blocked Agentic Studio from running Git.', 'git_startup_failed'],
     ['startup_failed', execError({ stderr: 'fatal: bad config line 1 in file .git/config' }), 'Git is installed but isn’t working.\nfatal: bad config line 1 in file .git/config', 'git_startup_failed'],
     ['already checked out', execError({ stderr: "fatal: 'main' is already checked out at '/elsewhere'" }), null, 'worktree_branch_in_use'],
     ['already used by worktree', execError({ stderr: "fatal: 'main' is already used by worktree at '/elsewhere'" }), null, 'worktree_branch_in_use'],

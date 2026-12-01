@@ -12,6 +12,7 @@ import { createOverlay, tomlWithDisabledTools } from '../packages/acp-bridge/src
 import { UsageLedger, normalizeUsage, threadTokenUsage, localDayKey } from '../packages/acp-bridge/src/usage.js'
 import { frontmatter, scanSkills, commandSkills, stripJsonComments, normalizeMcpServer, mcpTable } from '../packages/acp-bridge/src/catalog.js'
 import { LineTransport } from '../packages/acp-bridge/src/transport.js'
+import { directoryLink } from './symlink-support.mjs'
 import { fileDiff, unifiedDiff } from '../packages/acp-bridge/src/diff.js'
 import { seatbeltProfile } from '../packages/acp-bridge/src/sandbox.js'
 import { probeMcpServer, mcpServerStatus } from '../packages/acp-bridge/src/mcp-probe.js'
@@ -162,7 +163,7 @@ test('a session grant covers only what its card showed, never in a read-only mod
   assert.deepEqual(grants.offer(out, scope), { key: null, grantable: false })
   assert.ok(!grants.has(out, scope))
   assert.equal(grants.add(out, scope), false)
-  fs.symlinkSync(outside, path.join(workspace, 'link'))
+  directoryLink(outside, path.join(workspace, 'link'))
   assert.equal(grants.offer({ ...inside, rawInput: { file_path: path.join(workspace, 'link/x') } }, scope).grantable, false)
   assert.equal(grants.offer({ kind: 'edit', rawInput: {} }, scope).grantable, false)
   // Even with a grant, decide checks the roots first and ignores grants in read-only modes.

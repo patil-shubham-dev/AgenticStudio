@@ -29,7 +29,7 @@ export function SourceGreeting({ displayName, landingClear = true, shimmerOnMoun
   return (
     <header className="welcome-heading source-greeting">
       {persona.sparkIcon === "spark"
-        ? <img className={"claude-spark" + (pulse ? " source-spark-pulse" : "")} src="./assets/v1/claude-spark.svg"
+        ? <img className={"claude-spark" + (pulse ? " source-spark-pulse" : "")} src="./agentic-studio-symbol.svg"
           alt="" width="22" height="22" />
         : <PersonaSparkGlyph persona={persona} size={22} className={"claude-spark" + (pulse ? " source-spark-pulse" : "")} />}
       <h1>{greetingFor({ displayName, landingClear }, persona)}</h1>

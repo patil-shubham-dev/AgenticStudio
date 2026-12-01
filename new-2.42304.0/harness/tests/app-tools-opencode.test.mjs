@@ -58,6 +58,14 @@ for (const flavor of ['opencode', 'mimo']) {
   })
 }
 
+test('opencode: the overlay turns off OpenCode\'s built-in browser namespace (this app has its own Preview browser)', () => {
+  const home = tmp()
+  const config = new BridgeConfig({ flavor: FLAVORS.opencode, stateDir: path.join(home, 'state'), env: { HOME: home } })
+  assert.deepEqual(config.overlay().tools, { browser: false }, 'browser.* belongs to OpenCode\'s own desktop client, not this app')
+  const mimo = new BridgeConfig({ flavor: FLAVORS.mimo, stateDir: path.join(home, 'mimo'), env: { HOME: home } })
+  assert.equal(mimo.overlay().tools, undefined, 'no other flavor has that namespace to turn off')
+})
+
 function liveThread(env) {
   const home = tmp()
   const bridge = new Bridge({ flavor: FLAVORS.opencode, binary: '', stateDir: path.join(home, 'state'), env: { HOME: home, ...env }, input: new PassThrough(), output: new PassThrough() })

@@ -178,7 +178,7 @@ export default {
   "Accessibility": "辅助功能",
   "Screen recording": "屏幕录制",
   "Required for mouse and keyboard tracking and control.": "用于跟踪和控制鼠标与键盘。",
-  "Required for screen visibility. macOS may ask you to restart OpenClaude Desktop.": "用于查看屏幕。macOS 可能会要求你重新启动 OpenClaude Desktop。",
+  "Required for screen visibility. macOS may ask you to restart Agentic Studio.": "用于查看屏幕。macOS 可能会要求你重新启动 Agentic Studio。",
   "Granted": "已授予",
   "Not yet granted": "尚未授予",
   "Request": "请求",

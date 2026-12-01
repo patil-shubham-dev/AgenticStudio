@@ -1,6 +1,6 @@
 // The code_desktop MCP server's instructions (agent-tools-server.mjs sends them in its initialize reply). The
 // verification workflow is Claude Desktop's auto-verify (2.2553.1 <preview_tools> <verification_workflow>, on while
-// .claude/launch.json leaves top-level "autoVerify" unset or true), in OpenClaude Desktop's tool names; the Preview pane's
+// .claude/launch.json leaves top-level "autoVerify" unset or true), in Agentic Studio's tool names; the Preview pane's
 // Servers & settings › Enable / Disable auto verify writes that key.
 //
 // Not every core hands an MCP server's instructions to its model (ZCode's MCP adapter drops them), so the agent-tools
@@ -9,7 +9,11 @@
 "use strict";
 
 const INSTRUCTIONS = [
-  "Tools provided by OpenClaude Desktop, the app this session runs in. They act on this session only.",
+  "Tools provided by Agentic Studio, the app this session runs in. They act on this session only.",
+  "",
+  // The native browser is this app's Preview pane; OpenCode's own browser.* namespace belongs to a different
+  // desktop client and is not connected here, so the model would only burn a turn on "[browser.disconnected]".
+  "The app's native browser is the Preview pane: open any website with navigate and read it with snapshot, read_page or get_page_text; the page shows in the Preview pane where the user watches. Do not call browser.* or tools.browser.* — that namespace belongs to OpenCode's own desktop client and is not connected to this app.",
   "",
   "Verifying changes in the preview: when this session's folder has a .claude/launch.json whose top-level \"autoVerify\" is not false, and the preview tools are available, then after you edit code that changes what a running app shows or does, check the change before you finish your response:",
   "1. Make sure a dev server runs (preview_start with the configuration's name; preview_list shows what runs).",
@@ -18,6 +22,9 @@ const INSTRUCTIONS = [
   "4. Check the result: read_page or get_page_text for content and structure, preview_inspect for styles and layout, click/type/press to try an interaction, resize_window for other sizes or a color scheme.",
   "5. Share proof: if you can see images, take a screenshot of the changed state; if you can't, rely on read_page, get_page_text and preview_inspect, and never claim you saw a screenshot. Say briefly what you verified. If something is broken, fix it and check again.",
   "Skip this for changes nothing in the app shows (tests, docs, tooling), or when the user asks you not to.",
+  "",
+  // devtools-mcp/: the chrome-devtools server every core gets next to this one, on the same preview tabs.
+  "Deeper debugging in the preview: keep using the preview tools above (navigate, click, read_page, screenshot…) for everyday work on a page. When you need more than they show — a performance trace, a network response body, an error's stack mapped through source maps, memory — use the chrome-devtools MCP server's tools if they are in your tool list: they see the same preview tabs (only those), not a separate Chrome. Call its list_pages first and select_page the tab you mean before its other tools; it can't open outside sites the preview hasn't been allowed to open (use navigate for that).",
 ].join("\n");
 
 module.exports = { INSTRUCTIONS };

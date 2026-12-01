@@ -67,7 +67,7 @@ export function PersonaTextField({ label, value, placeholder, maxLength, validat
 function IconPreview({ persona }) {
   return <span className="persona-preview" data-persona-preview="">
     {persona.sparkIcon === 'spark' || (persona.sparkIcon === 'custom' && !persona.sparkImage)
-      ? <img src="./assets/v1/claude-spark.svg" alt="" width="24" height="24" />
+      ? <img src="./agentic-studio-symbol.svg" alt="" width="24" height="24" />
       : <PersonaSparkGlyph persona={persona} size={24} />}
   </span>;
 }

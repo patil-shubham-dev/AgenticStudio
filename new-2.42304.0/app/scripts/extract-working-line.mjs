@@ -675,6 +675,34 @@ export async function runSlicer(cfg, { check = false, dryRun = false } = {}) {
     }
     if (next !== text) { files[file] = next; const entry = manifest.modules.find(m => m.target === file); if (entry) entry.sha256 = sha(next); }
   }
+  // Host fix (2026-11-19): the clay mark's sheet loader cleared its promise on the first failure and never tried
+  // again, so a transient load error left a static dot for the rest of the session. The retry policy and the
+  // fallback dot's animation live in src/working-line-sheet-retry.mjs (re-exported by the adapter module). Each
+  // replacement is asserted: a changed original stops extraction instead of silently dropping the fix.
+  {
+    const file = 'activity-sprites.mjs';
+    const patches = [
+      ['import {\n  memo as c,', 'import { ensureDotAnimation, retrySheetLoad } from "../../source-working-line-adapters.jsx";\nimport {\n  memo as c,'],
+      ['(await Promise.all(["grow", ...S.flatMap((e) => C(e))].map(r)), O(t));',
+        '((await Promise.all(["grow", ...S.flatMap((e) => C(e))].map(r)), O(t)),\n            (w.failures = 0));'],
+      ['        .catch(() => {\n          w.loading = null;\n        })),',
+        '        .catch((error) => {\n          w.loading = null;\n          retrySheetLoad({\n            failures: (w.failures = (w.failures ?? 0) + 1),\n            hasSubscribers: T.size > 0,\n            load: () => void j(),\n            error,\n          });\n        })),'],
+      ['  let M = T && (k || !O);\n',
+        '  let M = T && (k || !O);\n  s(() => {\n    M || y || ensureDotAnimation();\n  }, [M, y]);\n'],
+      ['              style: { width: J * q, height: J * q },',
+        '              style: {\n                width: J * q,\n                height: J * q,\n                ...(y ? {} : { animation: "cds-working-dot 1.4s ease-in-out infinite" }),\n              },'],
+    ];
+    let text = files[file];
+    if (typeof text !== 'string') throw Error(`${file}: missing from the extraction`);
+    for (const [from, to] of patches) {
+      const count = text.split(from).length - 1;
+      if (count !== 1) throw Error(`${file}: host patch target occurs ${count} times, expected 1: ${JSON.stringify(from.slice(0, 70))}`);
+      text = text.replace(from, to);
+    }
+    files[file] = text;
+    const entry = manifest.modules.find(m => m.target === file);
+    if (entry) entry.sha256 = sha(text);
+  }
   for (const st of [...state.values()].filter(st => st.spec.verbatim).sort((a, b) => (a.spec.target < b.spec.target ? -1 : 1))) {
     files[st.spec.target] = st.bytes;
     manifest.modules.push({ target: st.spec.target, source: st.spec.source, sourceSha256: sha(st.bytes), sha256: sha(st.bytes), referenceVersion, verbatim: true,

@@ -1,5 +1,5 @@
 {
-  "at": "2026-11-14T05:48:29.113Z",
+  "at": "2026-11-15T18:13:00.456Z",
   "service": {
     "version": "2.2.6",
     "urlLoopback": true
@@ -12,8 +12,8 @@
     "spawnedOwnServer": false
   },
   "discovery": {
-    "providers": 1,
-    "models": 44,
+    "providers": 2,
+    "models": 47,
     "freeModels": [
       "opencode/beam-free",
       "opencode/big-pickle",
@@ -63,11 +63,11 @@
     "defaultId": "opencode/gemini-4-hydrogen"
   },
   "listing": {
-    "count": 10,
+    "count": 22,
     "cursorNext": "present"
   },
   "create": {
-    "threadKey": "22cf1b759f92",
+    "threadKey": "5b5f5fdfa3d7",
     "cwdIsolated": true,
     "attached": true
   },
@@ -83,7 +83,7 @@
   "interrupt": {
     "interrupted": true,
     "status": "interrupted",
-    "deltasBeforeStop": 1
+    "deltasBeforeStop": 2
   },
   "rateLimit": {
     "exercised": false,
@@ -96,7 +96,7 @@
   "isolation": {
     "registrationFileUnchanged": true,
     "sessionsOutsideOursUnchanged": true,
-    "sessionsOutsideOurs": 15,
+    "sessionsOutsideOurs": 29,
     "serviceAlive": true,
     "foreignNotesObserved": 0,
     "bridgeState": "isolated temp HOME (bridge config, auth store, state never touched the user's)"

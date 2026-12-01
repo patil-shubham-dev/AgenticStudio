@@ -33,7 +33,7 @@ const apply = (state, method, params) => reduce(state, { event: event(method, pa
 const user = (id, turnId) => ({ id, type: 'userMessage', turnId, content: [{ type: 'text', text: id }] });
 const steps = [{ step: 'Read the code', status: 'completed' }, { step: 'Fix the bug', status: 'inProgress' }, { step: 'Run the tests', status: 'pending' }];
 // turn-plan: the box reads the session's update_plan calls (c1ebb1aa4 Rt's update_plan branch, turnBox on); the same steps as
-// one items call of OpenClaude Desktop's ccd_turn tool.
+// one items call of Agentic Studio's ccd_turn tool.
 const planCall = (id, turnId, plan = steps) => ({ id, type: 'mcpToolCall', server: 'code_desktop', tool: 'update_plan', turnId, status: 'completed',
   arguments: { scope: 'first_task', items: plan.map((s) => ({ content: s.step, status: s.status === 'inProgress' ? 'in_progress' : s.status })) },
   result: { content: [{ type: 'text', text: `Plan shown (${plan.length} steps).` }] } });

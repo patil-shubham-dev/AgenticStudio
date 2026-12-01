@@ -48,7 +48,7 @@ const CUSTOM_PROMPT_CODEX_CONFIG = Object.freeze({
 });
 const PREVIEW_TIMEOUT = 15000;
 const TEMPLATE = `<!--
-  Project instructions for OpenClaude Desktop.
+  Project instructions for Agentic Studio.
   Everything outside this comment is appended to the agent's system prompt for
   sessions in this folder and its subfolders. HTML comments are ignored.
   Example:

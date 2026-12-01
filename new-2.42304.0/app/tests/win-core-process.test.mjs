@@ -233,14 +233,14 @@ test('Windows: the Chrome native host is a .cmd launcher, its manifest registere
     const calls = [];
     // Absolute Windows paths are required (path.win32.isAbsolute); the files themselves go to this host's scratch folder.
     const { manifest, launcherPath, registryKey } = installNativeHost({ platform: 'win32', manifestDir: dir, launcherPath: path.join(dir, 'native-host.cmd'),
-      runtime: 'C:\\Program Files\\OpenClaude Desktop\\node.exe', socketDir: 'C:\\Temp\\100% sure', registry: (args) => calls.push(args) });
+      runtime: 'C:\\Program Files\\Agentic Studio\\node.exe', socketDir: 'C:\\Temp\\100% sure', registry: (args) => calls.push(args) });
     assert.equal(manifest.name, HOST_NAME);
     assert.equal(manifest.path, launcherPath);
     assert.deepEqual(manifest.allowed_origins, [`chrome-extension://${EXTENSION_ID}/`]);
     const launcher = fs.readFileSync(launcherPath, 'utf8');
     assert.match(launcher, /^@echo off\r\nsetlocal\r\n/);
     assert.ok(launcher.includes('set "OPENCLAUDE_CHROME_BRIDGE_DIR=C:\\Temp\\100%% sure"'), launcher);
-    assert.ok(launcher.includes(`"C:\\Program Files\\OpenClaude Desktop\\node.exe" "${HOST_SCRIPT}" %*`), launcher);
+    assert.ok(launcher.includes(`"C:\\Program Files\\Agentic Studio\\node.exe" "${HOST_SCRIPT}" %*`), launcher);
     assert.equal(registryKey, `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${HOST_NAME}`);
     assert.deepEqual(calls.at(-1), ['add', registryKey, '/ve', '/t', 'REG_SZ', '/d', path.join(dir, `${HOST_NAME}.json`), '/f']);
     uninstallNativeHost({ platform: 'win32', manifestDir: dir, launcherPath, registry: (args) => calls.push(args) });

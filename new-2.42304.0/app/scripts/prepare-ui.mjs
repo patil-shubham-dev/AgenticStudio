@@ -1,20 +1,30 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import {designVersion,designSnapshot,designIconModule,designStylesheets} from "./current-design-assets.mjs";
-import {prepareStyleCompatibility} from "./prepare-style-compatibility.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import './build-workflow-parser.mjs';
-import './build-workflow-schema.mjs';
-import './verify-chat-ui.mjs';
-import './prepare-current-chat-ui.mjs';
-import './verify-code-editor.mjs';
-import './verify-code-start.mjs';
-import './verify-code-ui-current.mjs';
-import './verify-view-tabs.mjs';
-import './verify-code-editor-current.mjs';
-import './verify-terminal-shell.mjs';
-import './verify-release-notes.mjs';
+import { hasPreparedUiFallback } from "./ui-build-assets.mjs";
+const root = path.resolve(import.meta.dirname, "..");
+const source = path.resolve(root, "../reference/current-2.2553.1/ion-dist/assets/v1");
+// B38: the design-system stylesheets, their fonts and the Anthropicons map (which must match the icon font) come from
+// the pinned latest frontend; the other extractions below still read 2.2553.1.
+const designSource = path.resolve(root, "../reference", designSnapshot, "ion-dist/assets/v1");
+const sourceAvailable = await fs.access(path.join(source, designIconModule)).then(() => true, () => false);
+const designSourceAvailable = await fs.access(path.join(designSource, designIconModule)).then(() => true, () => false);
+if (!sourceAvailable || !designSourceAvailable) {
+  if (await hasPreparedUiFallback(root)) {
+    console.warn("prepare:ui skipped: external UI reference snapshot is unavailable; using prepared local UI assets.");
+    process.exit(0);
+  }
+  throw new Error(`UI reference snapshot is unavailable. Expected ${path.join(designSource, designIconModule)} or a complete prepared local UI asset set.`);
+}
+const { prepareStyleCompatibility } = await import("./prepare-style-compatibility.mjs");
+for (const name of [
+  "build-workflow-parser.mjs", "build-workflow-schema.mjs", "verify-chat-ui.mjs",
+  "prepare-current-chat-ui.mjs", "verify-code-editor.mjs", "verify-code-start.mjs",
+  "verify-code-ui-current.mjs", "verify-view-tabs.mjs", "verify-code-editor-current.mjs",
+  "verify-terminal-shell.mjs", "verify-release-notes.mjs",
+]) await import(`./${name}`);
 // Generators added during the 2.42304.0 migration each ship a `verify-gen-<area>.mjs` that runs the generator's
 // `--check`; discovering them here keeps parallel migration lanes from editing this file. Each one runs in its own
 // process: every generator parses multi-megabyte minified chunks, and importing them all into this process kept those
@@ -23,11 +33,6 @@ for (const name of (await fs.readdir(import.meta.dirname)).filter((n) => /^verif
   const run = spawnSync(process.execPath, [path.join(import.meta.dirname, name)], { stdio: "inherit" });
   if (run.status !== 0) throw new Error(`${name} failed (${run.signal ?? `exit ${run.status}`})`);
 }
-const root = path.resolve(import.meta.dirname, "..");
-const source = path.resolve(root, "../reference/current-2.2553.1/ion-dist/assets/v1");
-// B38: the design-system stylesheets, their fonts and the Anthropicons map (which must match the icon font) come from
-// the pinned latest frontend; the other extractions below still read 2.2553.1.
-const designSource = path.resolve(root, "../reference", designSnapshot, "ion-dist/assets/v1");
 const dest = path.join(root, "public/assets/v1");
 await fs.rm(dest, { recursive: true, force: true });
 await fs.mkdir(dest, { recursive: true });

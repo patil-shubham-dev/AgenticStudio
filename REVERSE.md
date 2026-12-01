@@ -1,11 +1,11 @@
 # REVERSE.md — Technical Reconstruction Reference
 
-**Project:** OpenClaude Desktop — a 1:1 recreation of the Claude Desktop Code interface
+**Project:** Agentic Studio (renamed from OpenClaude Desktop on 2026-12-01) — a 1:1 recreation of the Claude Desktop Code interface
 (source tree `new-2.42304.0/`), being converted into a **universal model-agnostic
 harness** that runs on the user's free-tier API keys, with the locally installed
 **OpenCode** as an additional zero-key provider backend.
 
-**Last updated:** 2026-11-14 · **Revision:** r5 (P2 provider layer) · **Revision history:** §11
+**Last updated:** 2026-12-01 · **Revision:** r6 (Agentic Studio rebrand) · **Revision history:** §11
 
 This file is the project's **technical source of truth**. It records how the codebase
 actually works — entry points, IPC surface, state, persistence, design tokens, assets,
@@ -74,9 +74,10 @@ extension is what keeps the main process CommonJS). **4698 lines.**
 
 Startup sequence (in source order):
 
-1. Module load: `app.setName("OpenClaude Desktop")`; `CODE_DESKTOP_DATA` env can
-   override `app.getPath("userData")`; `protocol.registerSchemesAsPrivileged` for
-   `file-preview` and `mcp-app-sandbox`.
+1. Module load: `app.setName("Agentic Studio")`; `CODE_DESKTOP_DATA` env can
+   override `app.getPath("userData")`, which otherwise stays at the pre-rename
+   `%APPDATA%\OpenClaude Desktop` (`DATA_DIR_NAME`) so sessions carry over;
+   `protocol.registerSchemesAsPrivileged` for `file-preview` and `mcp-app-sandbox`.
 2. `app.requestSingleInstanceLock()` (win/linux; macOS uses its own activation path).
 3. `app.whenReady()` → `protocol.handle` for both custom schemes; preferences + i18n
    init; computer-use services (glow / cursor / teach / watch-record / side-panel).
@@ -208,9 +209,10 @@ Overridable via `CODE_DESKTOP_DATA` / `CODE_DESKTOP_DATA_DIR` env.
   `electron/` imports against a src whitelist.
 - Repackaging the shipped ASAR is a **release action** — never done silently
   (`AGENTS.md` rule 10). Shipped build: `OpenClaude Desktop-win32-x64/`
-  (Electron 44.4.3, app v0.2.187, app.asar ≈ 48.4 MB + `resources/harness/`).
-  ⚠️ The shipped build predates the v0.4.0 sync, the windows-beta sync and the
-  OpenCode v2 adapter — stale vs source (AUDIT.md §2).
+  (Electron 44.4.3, app v0.2.187, `app.asar` + `resources/harness/`), rebuilt
+  from this tree on **2026-12-01** with explicit approval; the previous tree is
+  kept at `OpenClaude Desktop-win32-x64.bak-20261201`. The build is unsigned
+  (no certificate configured).
 - **P0 measured (2026-11-14, Windows):** `npm ci` succeeds from the committed
   lockfiles. npm 11.20 gates lifecycle scripts (`allowScripts`), so electron's
   binary needs `node node_modules/electron/install.js` and the harness natives
@@ -440,10 +442,14 @@ this table is the implementation-verified index.
 | OpenCode as provider backend | not in original | ✔ **implemented (v2 adapter)** | stages A–D (`0fa83e0`, `a38ae8c`, `7342773`, `c28c5e0`): generation-aware server layer, dynamic 2.x discovery, 2.x turn+stream, attach-first server + 2.x session surface; live E2E `poc/opencode/e2e-stage-d.json`; details §7.2 |
 | Free-tier keys | not in original | ✔ **preset rows (P2, `8d8f226`)** | `provider-presets.mjs` ships Groq / Cerebras / Mistral with verified endpoints/models next to Anthropic/OpenAI/Gemini/OpenRouter; OpenRouter notes `:free` ids. GitHub Models retired 2026-07-30 and is not listed. opencode-bridge keeps its own free-tier handling (`flavor.js` `freeProviders`, `models.js` providerRank, 429 retry-after). Live free-key streaming proof still pending (AUDIT.md §6 P2) |
 
-**Deliberate deviations (not gaps):** branding stays "OpenClaude Desktop"; old-UI
-tree (`old-2.31226.0/`) deleted; engine is universal (model-agnostic cores) instead of
-Claude-only; original-copyright assets are regenerated via extract scripts from the
-local reference snapshot (§6.6) rather than copied wholesale.
+**Deliberate deviations (not gaps):** the visible brand is Agentic Studio, renamed
+from OpenClaude Desktop on 2026-12-01 while internal identifiers, `OPENCLAUDE_*`
+env vars, `claude://` links (plus the new `agentic-studio://` alias), and the
+`%APPDATA%\OpenClaude Desktop` data folder keep their old names so existing
+sessions and links survive; old-UI tree (`old-2.31226.0/`) deleted; engine is
+universal (model-agnostic cores) instead of Claude-only; original-copyright assets
+are regenerated via extract scripts from the local reference snapshot (§6.6)
+rather than copied wholesale.
 
 ---
 
@@ -655,6 +661,32 @@ serves the app's Codex app-server surface; the v2 adapter above is the current
 implementation. OpenCode stays one optional backend among nine — never the only
 provider.
 
+**Critical-fix pass (2026-11-28, live-verified against service v2.3.2):**
+
+- **Workspace isolation** — no invented default folder and no home fallback. A fresh
+  profile starts with `cwd: ""`; a saved-but-invalid folder is kept and reported as
+  `workspaceError` (renderer banner) and refused by the bridge. `normalizeCwd()`
+  requires an absolute, existing, readable directory and returns its realpath.
+  `workspace-paths.cjs` keys every recorded workspace for `main.cjs`: Windows paths
+  match case-insensitively (either separator, trailing separator ignored), and a
+  `..` segment — or a link before one — is resolved through realpath on both sides
+  before a known root is trusted, so a junction/symlink cannot walk outside it.
+- **Old sessions** — the source bridge pages by cursor only; OpenCode 2.3.2 rejects
+  `?order=asc` with `InvalidCursorError`. Old-session failures came from the stale
+  packaged harness, not the source (§9 item 4).
+- **Image attachments** — `pathUrl()` uses `pathToFileURL()`; the old
+  `'file://' + encodeURI('C:\…')` form produced an invalid URI on Windows and the
+  model never received the image.
+- **Attached-service agent tools** — `client-mcp.js` hosts the app's MCP server over
+  `GET /api/experimental/client-mcp` and scopes it with the deepObject key
+  **`location[directory]`** (sending `directory` alone attaches to the service's
+  default location, so workspace sessions never see the tools). `thread/read` now
+  also calls `ensureClientMcp` for restored sessions. The generated overlay sets
+  `tools.browser: false` (OpenCode's own desktop browser namespace is disconnected
+  here); the native browser is the Preview pane. Live: the model found
+  `tools.code_desktop.navigate`, called it through Code Mode, the app raised the real
+  site-permission prompt, and the Preview pane loaded `https://example.com`.
+
 ### 7.3 Other integrations
 
 | Integration | Status | Path | Notes |
@@ -808,12 +840,20 @@ Priority order when adding anything: **(1)** reuse an existing implementation,
    25/29 now normalize `path.relative()` results before comparing them with
    POSIX module ids, and `tests/vite-config-separators.test.mjs` guards both
    call sites. `npx vite build` exits 0 on Windows.
-4. **Packaged build is stale**: shipped `OpenClaude Desktop-win32-x64/` is v0.2.187
-   — it predates the v0.4.0 sync, the windows-beta sync, and the OpenCode v2
-   adapter.
-5. **`package:win` is not Windows-native**: `scripts/package-win.mjs` ends in a
-   macOS-only `ditto` call (L125) and requires `build/icon.iconset`, which does
-   not exist in-repo; the shipped build was produced on the author's Mac.
+4. **Packaged build refreshed 2026-12-01**: `npm run package:win` rebuilt
+   `releases/` (unpacked tree, NSIS setup, zip) and the repo-root
+   `OpenClaude Desktop-win32-x64/` from this tree. It now includes the v0.4.0
+   sync, the windows-beta sync, the OpenCode v2 adapter, and the 2026-11-28 /
+   2026-12-01 critical fixes (workspace isolation, cursor paging,
+   `pathToFileURL` attachments, client-mcp `location[directory]`). Artifacts are
+   unsigned; `package:win:signed` needs a certificate.
+5. **`package:win` is Windows-native**: `scripts/package-win.mjs` builds
+   `build/icon.ico` from `build/icon.iconset` (present in-repo), packs win32/x64
+   with electron-packager, swaps the harness platform packages, compiles the NSIS
+   setup and zips with `tar.exe`; there is no macOS `ditto` call. NSIS 3 is
+   installed on this machine; no Authenticode certificate is configured, so
+   artifacts are unsigned. Output goes to `new-2.42304.0/releases/`; the packaged
+   tree at the repo root is a separate copy this script does not touch.
 6. **macOS-only computer use** (`native/computer-use/`); Windows packaging skips it.
    Win32 driver is the Part-3 plan (features.md).
 7. **No auto-updater** (verified: zero `autoUpdater`/`electron-updater` references
@@ -871,6 +911,7 @@ structured and navigable; reference exact paths instead of pasting whole files.
 | r3 | 2026-11-14 | P0 measured baselines and Windows findings: harness 847/771/70/6; app **5,963/4,978/908/13/64** across 714 files (62.9 min, exit 1), classes — missing `reference/`/`vendor/` inputs 310, `URL.pathname` test bug 232 (173 Vite + 15 timeouts + 44 `spawn EFTYPE`), symlink `EPERM` + CRLF 100, remaining 278. `reference/` impact corrected to **308 tests** (291 test-level + 17 file-level import crashes) plus 2 vendor-fixture files. Windows `vite.config.js` separator bug diagnosed; a temporary normalized config built a complete `dist/` and the app launched. | P0 completion (user-approved docs update) |
 | r4 | 2026-11-14 | P1 complete: Windows Vite worker-graph separator fix (`3aa207b`) with regression test, build exit 0; all 7 `claude/dazzling-ritchie-00f3le` reliability fixes ported to `main` (`bcfa34d`, `da0c92f`, `b44d4ca`, `b5c14dc`, `7d9232f`, `9e5c7b8`, `e5c58e7`), mapping and targeted test evidence in AUDIT.md §3/§6. §1.7, §8 Phase 5/6 and §10 items 3/9 updated. | P1 completion (user-approved task) |
 | r5 | 2026-11-14 | P2 provider layer (`8d8f226`): Groq/Cerebras/Mistral presets and keyless Ollama/LM Studio rows; `isLocalEndpoint` unified as the loopback rule; `providerOverlayRow` takes the key map and emits an inert auth header instead of `apiKeyEnv` for a keyless route; `provider-save`/probes enforce the key rule server-side; renderer copy and zh-CN strings updated. GitHub Models documented as retired (2026-07-30), not added. §4.8 targeted evidence, §5 local-model/free-tier rows, §8 Phase 6 and AUDIT.md §6 P2 updated. Live free-key streaming proof still pending. | P2 implementation (user-approved task) |
+| r6 | 2026-12-01 | Agentic Studio rebrand (uncommitted): visible name, icon, window titles, Codex provider label and extension description changed; installer file name, markers, shortcuts and Add/Remove Programs identity now Agentic Studio; `agentic-studio://` added beside `claude://`; data folder pinned to the pre-rename `%APPDATA%\OpenClaude Desktop` via `DATA_DIR_NAME` so sessions and the uninstaller keep working. §1 startup, §5 deviation note and top-level docs updated. Tests: focused brand/installer/protocol/deep-link 20/20; `npm run build` exit 0. Remaining: packaged artifacts and signing not rebuilt. | Rebrand task (user-approved; no commit) |
 
 *Next revision triggers (expected):* environment bring-up (`npm install`,
 `reference/` restoration) → §6.6/§10.1–2 resolved and real app-suite baselines

@@ -88,7 +88,7 @@ export function parseCodeComments(text, cwd = null) {
 const REPORTED = new WeakSet();
 
 /**
- * The findings a finished ReportFindings call (OpenClaude Desktop's agent tools, electron/agent-tools/findings.mjs) reported,
+ * The findings a finished ReportFindings call (Agentic Studio's agent tools, electron/agent-tools/findings.mjs) reported,
  * read from its arguments (bridges drop a tool's structured content), or null for any other item. The outcome a
  * re-report sets is kept ('fixed', 'skipped', 'no change needed').
  *
@@ -243,7 +243,7 @@ export function sameFindingFile(diffPath, file) {
 
 /**
  * The card's tool (c96d752d0 H$ reads name / status / isError, X$ the input) for a local item, or null for any other
- * item: OpenClaude Desktop's ReportFindings agent tool (electron/agent-tools/findings.mjs; a bridge's report_findings is
+ * item: Agentic Studio's ReportFindings agent tool (electron/agent-tools/findings.mjs; a bridge's report_findings is
  * projected to it), its arguments as the input.
  */
 export function findingsCardTool(item) {

@@ -37,7 +37,7 @@ export function worktreeGitFailure(error, worktrees = worktreesModule) {
   const unavailable = worktrees.gitUnavailable(error);
   if (!unavailable) return error;
   return new Error(unavailable.reason === 'missing' ? 'Git is required to use a worktree.' : unavailable.reason === 'exec_blocked'
-    ? 'Your system blocked OpenClaude Desktop from running Git.' : `Git is installed but isn’t working.${unavailable.message ? `\n${unavailable.message}` : ''}`,
+    ? 'Your system blocked Agentic Studio from running Git.' : `Git is installed but isn’t working.${unavailable.message ? `\n${unavailable.message}` : ''}`,
   { cause: error });
 }
 

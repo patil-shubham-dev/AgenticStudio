@@ -118,7 +118,7 @@ export function SourceBypassDialog({ cwd, guide = null, onConfirm, onClose, open
     <p>{t("{name} will read, edit, and execute files without asking — including potentially destructive commands. Only use this in isolated or disposable environments.", { name: assistantName() })}</p>
     {cwd && <div className="source-bypass-workspace">{cwd}</div>}
     {/* wr: p.mt-3.text-footnote.text-muted ending 'Read our <securityLink>security guide</securityLink> for details.'
-        (a TextLink, external). OpenClaude Desktop keeps its own persistence sentence: Bypass is remembered as this
+        (a TextLink, external). Agentic Studio keeps its own persistence sentence: Bypass is remembered as this
         session's pick and its folder's pick (composer-14), not as the default for every folder. */}
     <p className="source-bypass-note">{t("Stays on for new sessions in this folder until you change the mode. You can change it at any time.")}
       {guide && <>{" "}{t("Read {core}’s {link} for details.", { core: guide.name, link: "{link}" }).split(/\{link\}/).flatMap((piece, index) => index ? [<button key="link" type="button" data-cds="TextLink" className="source-bypass-link"

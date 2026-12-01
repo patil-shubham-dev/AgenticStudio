@@ -1,4 +1,4 @@
-// Resolve only settings belonging to OpenClaude Desktop. No Claude account,
+// Resolve only settings belonging to Agentic Studio. No Claude account,
 // Keychain slot, ~/.claude settings or session credential is imported.
 export function coworkProvider({ model, providers = [], connection = {}, keys = {}, inherited = {}, officialKeySlot, relayKeySlot, officialBaseURL }) {
   if (typeof model !== 'string' || !model.trim()) throw new Error('Choose a model in Settings → Models before starting Cowork.');

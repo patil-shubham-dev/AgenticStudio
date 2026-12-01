@@ -1,9 +1,10 @@
-// OpenClaude Desktop Bridge — service worker.
+// Agentic Studio Bridge — service worker.
 // Holds the native messaging port to com.openclaude.chrome_bridge (app/electron/browser/native-host.cjs) and answers
 // the app's execute_tool requests. Messages are { method, params, tool_use_id } (see app/electron/browser/protocol.cjs).
 // An open native port keeps this worker alive; when it drops, the worker reconnects with backoff.
 // Tools: navigate, read_page, find, form_input, computer, javascript_tool, browser_batch, tabs_create, tabs_context
-// (tabs.js picks the tab and runs content.js in it; refs.js keeps the refs' copy).
+// (tabs.js picks the tab and runs content.js in it; refs.js keeps the refs' copy). tools/list answers with the same
+// catalog the app validates (catalog.cjs); it is declared here, next to the implementations, so names cannot drift.
 import { ToolError } from "./errors.js";
 import { navigate, resolveTab, inPage, setCurrentTab, settleAfterAction, tabsCreate, tabsContext, assertTabSite } from "./tabs.js";
 import { withRefs, record, checkRef } from "./refs.js";
@@ -44,6 +45,145 @@ async function inPageTool(tab, op, args) {
 
 const MAX_BATCH = 50;
 const COMPUTER_ACTIONS = new Set(["left_click", "right_click", "double_click", "type", "key", "scroll", "hover"]);
+
+// The extension's own tools/list catalog: the same names, arguments, and limits the implementations below enforce.
+// Static descriptions only — never page content, URLs, or tokens.
+const TAB_ID = { type: "integer", minimum: 0, description: "The target tab; omitted, the current tab (tabs.js)." };
+// The tools browser_batch may run (not itself, not ping). assertCatalogMatchesTools() below fails startup if this,
+// the catalog, and `tools` drift apart.
+const BATCHABLE_TOOL_NAMES = Object.freeze(["navigate", "tabs_create", "tabs_context", "read_page", "find", "form_input", "computer", "javascript_tool"]);
+const TOOL_CATALOG = Object.freeze([
+  {
+    name: "ping",
+    description: "Check that the Chrome bridge extension is alive. Returns the extension id, version, and time.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "navigate",
+    description: "Open a URL in a tab and wait for it to load.",
+    inputSchema: {
+      type: "object",
+      properties: { url: { type: "string", description: "The http(s) URL to open." }, tabId: TAB_ID },
+      required: ["url"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "tabs_create",
+    description: "Open a new tab, optionally at a URL.",
+    inputSchema: {
+      type: "object",
+      properties: { url: { type: "string", description: "The http(s) URL to open." }, active: { type: "boolean" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "tabs_context",
+    description: "List this window's tabs: ids, URLs, titles, and which tab is current.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "read_page",
+    description: "Read the page's accessibility tree. Interactive elements get refs for form_input and computer.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: TAB_ID,
+        filter: { type: "string", enum: ["all", "interactive"] },
+        depth: { type: "integer", minimum: 1, maximum: 100 },
+        ref_id: { type: "string", description: "Read only this ref's subtree." },
+        max_chars: { type: "integer", minimum: 1000, maximum: 500000 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "find",
+    description: "Find elements by text or role on the page. Matches get refs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Text or role to look for." },
+        tabId: TAB_ID,
+        limit: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "form_input",
+    description: "Set a form field's value by ref from the latest read_page or find.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ref: { type: "string", description: "A ref from this tab's latest read_page or find." },
+        value: { type: ["string", "boolean", "number"] },
+        tabId: TAB_ID,
+      },
+      required: ["ref", "value"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "computer",
+    description: "Click, type, key, hover, or scroll on the page, by ref or viewport coordinate.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: [...COMPUTER_ACTIONS] },
+        ref: { type: "string", description: "A ref from this tab's latest read_page or find." },
+        coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+        text: { type: "string", description: "Text to type, or the key for action key." },
+        modifiers: { type: "array", items: { type: "string" } },
+        scroll_direction: { type: "string", enum: ["up", "down", "left", "right"] },
+        scroll_amount: { type: "integer", minimum: 1, maximum: 20, default: 3 },
+        tabId: TAB_ID,
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "javascript_tool",
+    description: "Run read-only JavaScript in the page's own context and return its value.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        code: { type: "string" },
+        tabId: TAB_ID,
+        timeout_ms: { type: "integer", minimum: 100, maximum: 60000, default: 10000 },
+      },
+      required: ["code"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_batch",
+    description: `Run up to ${MAX_BATCH} tool steps in one round trip; stops at the first failure.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        actions: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_BATCH,
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", enum: BATCHABLE_TOOL_NAMES, description: "A tool that may run in a batch." },
+              input: { type: "object" },
+            },
+            required: ["name"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["actions"],
+      additionalProperties: false,
+    },
+  },
+]);
 
 // Tools the app can run here, by name: async (args, ctx) → result (JSON); ctx.allowedHosts limits the sites they act on
 // (sites.js), ctx.signal is aborted when the app cancels the call. A thrown error with .code becomes {error: {code, message, …data}}.
@@ -171,10 +311,27 @@ async function executeTool(message) {
   send({ method: "tool_response", params, tool_use_id: message.tool_use_id });
 }
 
+/** tools/list → this extension's own catalog. The app validates it (catalog.cjs) and never invents names. */
+function listTools(message) {
+  if (typeof message.tool_use_id !== "string" || !message.tool_use_id) return;
+  send({ method: "tool_response", params: { result: { tools: TOOL_CATALOG } }, tool_use_id: message.tool_use_id });
+}
+
+/** Fails the worker's startup if tools/list and the implementations below ever disagree, rather than serving a stale catalog. */
+function assertCatalogMatchesTools() {
+  const declared = TOOL_CATALOG.map((tool) => tool.name).sort();
+  const implemented = Object.keys(tools).sort();
+  if (declared.join(",") !== implemented.join(",")) throw new Error(`tools/list is out of date: declares ${declared}, implements ${implemented}`);
+  const batchable = TOOL_CATALOG.find((tool) => tool.name === "browser_batch").inputSchema.properties.actions.items.properties.name.enum;
+  const expected = implemented.filter((name) => name !== "browser_batch" && name !== "ping");
+  if ([...batchable].sort().join(",") !== expected.join(",")) throw new Error("browser_batch's tool list is out of date.");
+}
+
 function onHostMessage(message) {
   retryMs = RETRY_MIN_MS;
   if (!message || typeof message !== "object") return;
   console.debug("[bridge] host→ext", message.method, message.params?.name ?? "", message.tool_use_id ?? "");
+  if (message.method === "tools/list") { listTools(message); return; }
   if (message.method === "execute_tool") { executeTool(message); return; }
   if (message.method === "cancel_tool") { running.get(message.tool_use_id)?.abort(); return; }
   // tool_response: the app's answer to a permission_request (from P2 on).
@@ -199,6 +356,7 @@ function connect() {
   send({ method: "notification", params: { type: "hello", extensionId: chrome.runtime.id, version: chrome.runtime.getManifest().version, userAgent: navigator.userAgent }, tool_use_id: null });
 }
 
+assertCatalogMatchesTools();
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
 connect();

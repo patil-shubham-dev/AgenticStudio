@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { PassThrough } from 'node:stream'
 import { FLAVORS } from '../packages/opencode-bridge/src/flavor.js'
 import { tokenBreakdown, errorInfoOf } from '../packages/opencode-bridge/src/projection.js'
@@ -500,14 +501,16 @@ test('reload on 2.x walks the paged listing and reads busy from the live executi
     content: [{ type: 'text', text: 'the answer' }] }
   const { bridge, calls } = bridgeFor([
     ['GET /api/session/ses_v2', { data: { id: S, location: { directory: 'C:/w' }, time: { created: 1, updated: 2 }, title: 'Chat' } }],
-    ['GET /api/session/ses_v2/message', (options) => (options.query?.cursor
-      ? { data: [assistantRow], cursor: {} }
-      : { data: [userRow], cursor: { next: 'cur2' } })],
+    ['GET /api/session/ses_v2/message', (options) => {
+      // The measured 2.2.6 behavior: a cursor carries the first page's order, and sending both is a 400.
+      if (options.query?.cursor && options.query?.order) throw Object.assign(new Error('Cursor cannot be combined with order'), { status: 400, body: { _tag: 'InvalidCursorError' } })
+      return options.query?.cursor ? { data: [assistantRow], cursor: {} } : { data: [userRow], cursor: { next: 'cur2' } }
+    }],
   ])
   const thread = threadFor(bridge)
   await thread.reload()
   const listing = calls.filter((call) => call.route.endsWith('/message'))
-  assert.deepEqual(listing.map((call) => call.options.query), [{ order: 'asc' }, { order: 'asc', cursor: 'cur2' }], 'the pages are walked in order')
+  assert.deepEqual(listing.map((call) => call.options.query), [{ order: 'asc' }, { cursor: 'cur2' }], 'later pages send only their cursor')
   assert.equal(thread.info.title, 'Chat')
   assert.equal(thread.cwd, 'C:/w', 'the session\'s own directory won')
   const [stored] = thread.turns()
@@ -531,21 +534,54 @@ test('reload on 2.x walks the paged listing and reads busy from the live executi
 })
 
 test('createThread on 2.x POSTs /api/session and takes the session\'s own directory and model', async () => {
+  const folder = tmp()
   const { bridge, calls } = bridgeFor([
-    ['POST /api/session', () => ({ data: { id: 'ses_new', location: { directory: 'C:/w' }, time: { created: 1, updated: 1 }, title: '', model: { providerID: 'p', id: 'm' } } })],
+    ['POST /api/session', () => ({ data: { id: 'ses_new', location: { directory: folder }, time: { created: 1, updated: 1 }, title: '', model: { providerID: 'p', id: 'm' } } })],
   ])
-  const thread = await bridge.createThread({ cwd: 'C:/w' })
+  const thread = await bridge.createThread({ cwd: folder })
   assert.equal(thread.id, 'ses_new')
-  assert.equal(thread.cwd, 'C:/w')
+  assert.equal(thread.cwd, folder)
   assert.equal(thread.model, 'p/m', 'the created session\'s model seeds the thread')
   const created = calls.find((call) => call.route === '/api/session')
   assert.equal(created.method, 'POST')
   assert.equal('directory' in created.options, false)
+  assert.deepEqual(created.options.body, { location: { directory: folder } }, 'the selected folder is sent the 2.x way')
 })
 
-test('2.x commands POST {name, text}; attachments and structured output are refused before anything is sent', async () => {
+test('createThread refuses a missing or relative workspace instead of using the home folder', async () => {
+  const { bridge, calls } = bridgeFor([])
+  await assert.rejects(bridge.createThread({}), /cwd is required/)
+  await assert.rejects(bridge.createThread({ cwd: 'relative/dir' }), /cwd must be absolute/)
+  assert.equal(calls.filter((call) => call.route === '/api/session').length, 0, 'nothing reached the server')
+})
+
+test('createThread refuses a workspace that is gone or is not a folder, with the path the user chose', async () => {
+  const { bridge, calls } = bridgeFor([])
+  const missing = path.join(tmp(), 'gone')
+  await assert.rejects(bridge.createThread({ cwd: missing }), (error) => error.message.includes(missing) && /unavailable/.test(error.message))
+  const file = path.join(tmp(), 'file.txt')
+  fs.writeFileSync(file, 'x')
+  await assert.rejects(bridge.createThread({ cwd: file }), /is not a directory/)
+  // A folder that exists is accepted and reported as its real path (symlinks resolved).
+  const folder = tmp()
+  assert.equal(await bridge.normalizeCwd(folder), fs.realpathSync(folder))
+  assert.equal(calls.filter((call) => call.route === '/api/session').length, 0, 'nothing reached the server')
+})
+
+test('a session with no stored folder is refused rather than widened to the home folder', () => {
+  const { bridge } = bridgeFor([])
+  assert.throws(() => new LiveThread(bridge, { info: { id: 'ses_nocwd' } }), /has no workspace folder/)
+  // A session the bridge knows (its folder recorded when it was created) still opens.
+  const stored = path.join(bridge.homeDir(), 'w')
+  bridge.store.update('ses_stored', { cwd: stored })
+  assert.equal(new LiveThread(bridge, { info: { id: 'ses_stored' } }).cwd, stored)
+})
+
+test('2.x commands POST {name, text, files?}; prompts carry attachments as v2 files; web images are refused before anything is sent', async () => {
+  let commands = 0
   const { bridge, calls } = bridgeFor([
-    ['POST /api/session/ses_v2/command', () => ({ data: { id: 'msg_c1', sessionID: S, time: { created: 1000 }, type: 'user', payload: { text: 'now' }, delivery: 'steer' } })],
+    ['POST /api/session/ses_v2/command', () => { commands += 1; return { data: { id: `msg_c${commands}`, sessionID: S, time: { created: 1000 }, type: 'user', payload: { text: 'now' }, delivery: 'steer' } } }],
+    ['POST /api/session/ses_v2/prompt', () => ({ data: { id: 'msg_u2', sessionID: S, time: { created: 2000 }, type: 'user', payload: { text: 'look' }, delivery: 'steer' } })],
   ])
   const thread = threadFor(bridge)
   const { turn } = await thread.startTurn({ input: [{ type: 'text', text: '/init now' }, { type: 'skill', name: 'init', path: 'command:init' }] })
@@ -556,11 +592,56 @@ test('2.x commands POST {name, text}; attachments and structured output are refu
   assert.ok(calls.some((call) => call.route === '/api/session/ses_v2/model'), 'the session\'s model/agent were synced first')
   bridge.onEvent({ type: 'session.execution.succeeded', properties: { sessionID: S } })
   await flush()
+
+  // An image (localImage) and a mentioned file reach the prompt as 2.x files: v2 reads them itself.
+  const started = await thread.startTurn({ input: [
+    { type: 'text', text: 'look' },
+    { type: 'localImage', path: 'C:/w/shot.png' },
+    { type: 'mention', name: 'notes.txt', path: 'C:/w/notes.txt' },
+  ] })
+  await flush()
+  assert.equal(started.turn.id, 'msg_u2')
+  const prompt = calls.filter((call) => call.route === '/api/session/ses_v2/prompt').at(-1)
+  // The URI is a real file: URL (pathToFileURL), not 'file://' + the path: on Windows the old form was
+  // 'file://C:%5C...', which the server refuses as an invalid attachment URI.
+  assert.deepEqual(prompt.options.body, { text: 'look', files: [
+    { uri: pathToFileURL('C:/w/shot.png').href, name: 'shot.png' },
+    { uri: pathToFileURL('C:/w/notes.txt').href, name: 'notes.txt' },
+  ] })
+  bridge.onEvent({ type: 'session.execution.succeeded', properties: { sessionID: S } })
+  await flush()
+
+  // A command carries the same files.
+  const commanded = await thread.startTurn({ input: [
+    { type: 'text', text: '/init again' },
+    { type: 'skill', name: 'init', path: 'command:init' },
+    { type: 'localImage', path: 'C:/w/shot2.png' },
+  ] })
+  await flush()
+  assert.equal(commanded.turn.id, 'msg_c2')
+  const second = calls.filter((call) => call.route === '/api/session/ses_v2/command').at(-1)
+  assert.deepEqual(second.options.body, { name: 'init', text: 'again', files: [{ uri: pathToFileURL('C:/w/shot2.png').href, name: 'shot2.png' }] })
+  bridge.onEvent({ type: 'session.execution.succeeded', properties: { sessionID: S } })
+  await flush()
+
   const sent = calls.length
-  await assert.rejects(thread.startTurn({ input: [{ type: 'text', text: 'look' }, { type: 'image', url: 'data:image/png;base64,xx' }] }),
-    (error) => { assert.match(error.message, /Attachments aren't supported/); return true })
+  // A web image address is not fetched by the bridge: refused before the session sync and the POST.
+  await assert.rejects(thread.startTurn({ input: [{ type: 'text', text: 'look' }, { type: 'image', url: 'https://example.com/a.png' }] }),
+    (error) => { assert.match(error.message, /files or data: URLs, not web addresses/); return true })
+  assert.equal(calls.length, sent, 'the refused turn synced and posted nothing')
   await assert.rejects(thread.startTurn({ input: [{ type: 'text', text: 'go' }], outputSchema: { type: 'object', properties: {} } }),
     (error) => { assert.match(error.message, /Structured output isn't supported/); return true })
   await assert.rejects(thread.review({}), (error) => { assert.match(error.message, /Reviews aren't supported/); return true })
   assert.equal(calls.length, sent, 'the refused turns posted nothing')
+})
+
+test('a Windows attachment path becomes file:///C:/… (the URI the 2.x server accepts)', { skip: process.platform !== 'win32' }, async () => {
+  const { bridge, calls } = bridgeFor([
+    ['POST /api/session/ses_v2/prompt', () => ({ data: { id: 'msg_w1', sessionID: S, time: { created: 3000 }, type: 'user', payload: { text: 'look' }, delivery: 'steer' } })],
+  ])
+  const thread = threadFor(bridge)
+  await thread.startTurn({ input: [{ type: 'text', text: 'look' }, { type: 'localImage', path: 'C:\\w\\shot.png' }] })
+  await flush()
+  const prompt = calls.filter((call) => call.route === '/api/session/ses_v2/prompt').at(-1)
+  assert.deepEqual(prompt.options.body.files, [{ uri: 'file:///C:/w/shot.png', name: 'shot.png' }])
 })

@@ -37,12 +37,12 @@ test('RI3 Y3-W3: lateStartNote goes through the host FormattedMessage over the l
 
 test('RI3: main.jsx section fallback has no routines copy; zh-CN entries removed or added', async () => {
   const main = read('src/main.jsx');
-  assert.equal(count(main, 'Scheduled tasks aren’t available in OpenClaude Desktop yet.'), 0);
+  assert.equal(count(main, 'Scheduled tasks aren’t available in Agentic Studio yet.'), 0);
   assert.equal(count(main, "section === 'routines' && mode === 'code' ? <SourceCodeRoutines"), 1);
   assert.equal(count(main, "section === 'routines' && mode !== 'code' ? <SourceRoutines"), 1);
   const { default: app } = await import(join(root, 'electron/i18n/zh-CN/app.mjs'));
   const { default: surfaces } = await import(join(root, 'electron/i18n/zh-CN/surfaces.mjs'));
-  assert.equal(app['Scheduled tasks aren’t available in OpenClaude Desktop yet.'], undefined);
+  assert.equal(app['Scheduled tasks aren’t available in Agentic Studio yet.'], undefined);
   for (const key of ['Voice is not available with this provider', 'Dictate', 'Use voice mode']) assert.equal(surfaces[key], undefined, key);
   assert.equal(surfaces['Scheduled tasks aren’t available right now.'], '定时任务暂时不可用。');
   assert.equal(count(read('src/source-routine-cowork-adapters.jsx'), "t('Scheduled tasks aren’t available right now.')"), 1);

@@ -60,13 +60,13 @@ const ITEMS = [
   { id: 'msg_00d88c6ca3147abb016ae3160021488198ae7a327379552b63', turnId: T, type: 'agentMessage', text: '应该直接定位源码。…' },
   thought('rs_…ae3175e0a'),
   { id: 'msg_00d88c6ca3147abb016ae3175e2c348198a25f61a35212274c', turnId: T, type: 'agentMessage', text: '收到，这说明前面的优化还不足以解决流畅度问题。…' },
-  cmd('exec-21455f56-fbd9-49b2-8d29-88a61b944f2e', "ps -axo pid,ppid,pcpu,comm | rg 'OpenClaude Desktop|Electron|Codex' | head -25"),
+  cmd('exec-21455f56-fbd9-49b2-8d29-88a61b944f2e', "ps -axo pid,ppid,pcpu,comm | rg 'Agentic Studio|Electron|Codex' | head -25"),
   thought('rs_…ae317683e'),
   { id: 'call_b3ebee90cc1d4a6784012f1d4fc10493', turnId: T, type: 'agentMessage', text: '你现在感觉卡顿主要发生在哪里？这会决定我接下来测哪条渲染链。',
     delivery: 'async', questions: [{ title: '你现在感觉卡顿主要发生在哪里？这会决定我接下来测哪条渲染链。', options: ['首页字符背景动画', '聊天滚动或生成'] }] },
   thought('rs_…ae3176d1e'),
   cmd('exec-7ac50733-5f62-4aa3-b190-eb08eb7310e6', 'cat analysis/landing-performance/renderer-sample.txt'),
-  cmd('exec-c11abd09-ac07-4f5d-be60-14a8e980f404', "ps -axo pid,ppid,pcpu,comm | rg 'OpenClaude Desktop$'"),
+  cmd('exec-c11abd09-ac07-4f5d-be60-14a8e980f404', "ps -axo pid,ppid,pcpu,comm | rg 'Agentic Studio$'"),
   thought('rs_…ae3178367'), thought('rs_…ae3179072'),
   edit('exec-b7dc4a6b-637c-4d0c-9bb6-8fb27856e99d', 'app/src/landing-texture-performance.mjs'),
   thought('rs_…ae317b688'),
@@ -76,7 +76,7 @@ const ITEMS = [
   cmd('exec-0fb40feb-c084-414a-a60a-672e2b404038', 'node app/scripts/extract-landing-texture.mjs'),
   cmd('exec-420e6a56-df7e-4b8f-b8b2-eb4715cf1511', "sed -n '20,110p' analysis/landing-performance/renderer-sample.txt"),
   thought('rs_…ae317cfe3'),
-  cmd('exec-03061b40-a3c8-4bb4-ae1a-5da41e8dbff6', "mv 'analysis/landing-performance/OpenClaude Desktop.app' 'analysis/landing-performance/previous-budget.app'"),
+  cmd('exec-03061b40-a3c8-4bb4-ae1a-5da41e8dbff6', "mv 'analysis/landing-performance/Agentic Studio.app' 'analysis/landing-performance/previous-budget.app'"),
   cmd('exec-905af3c6-972c-4cf9-8a65-527bf5fe4b35', 'node --test app/tests/landing-texture-performance.test.mjs app/tests/landing-texture-current.test.mjs app/tests/landing-texture-host.test.mjs'),
   // Kernel fact: started 09:54:28.262, completed 09:55:28.743 — inProgress at 09:55:24.
   cmd('exec-bd213b70-d9ed-4a3b-aee4-4a691b1c162c', 'node app/scripts/landing-performance-hotfix.mjs', 'inProgress', { processId: '13079' }),
@@ -297,7 +297,7 @@ const SMOKE_ITEMS = [
   thought('rs_…3171c3bc4'), thought('rs_…3172f8a0c'), thought('rs_…31738f624'),
   { id: 'msg_00d88c6ca3147abb016ae31738f6208198b0e1fca21cdd50e7', turnId: T, type: 'agentMessage',
     text: '源码相关的 29 项检查已通过。…现在检查打包后的加载和交互，暂不把这项结果等同于整机掉帧已消除。' },
-  cmd(PS, "ps -axo pid,ppid,pcpu,comm | rg 'landing-performance|OpenClaude Desktop'", 'inProgress', { processId: '2' }),
+  cmd(PS, "ps -axo pid,ppid,pcpu,comm | rg 'landing-performance|Agentic Studio'", 'inProgress', { processId: '2' }),
 ];
 
 test('no steer, rollout +59.6 s: the smoke command yielded long ago; only the new command is live and holds the mark', () => {

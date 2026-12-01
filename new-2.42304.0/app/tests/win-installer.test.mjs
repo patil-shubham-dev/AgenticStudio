@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
-  APP_ID, EXE_NAME, INSTALL_HINT, PRODUCT_NAME, PUBLISHER,
+  APP_ID, DATA_DIR_NAME, EXE_NAME, INSTALL_HINT, PRODUCT_NAME, PUBLISHER,
   compileInstaller, findMakensis, installerFileName, measureAppDir, renderNsis,
 } from '../scripts/win-installer.mjs';
 import { buildIco } from '../scripts/win-icon.mjs';
@@ -27,15 +27,17 @@ function sample(overrides = {}) {
 
 test('the installer, executable, and app share one product identity', () => {
   const identity = createRequire(import.meta.url)('../electron/app-identity.cjs');
-  assert.equal(identity.PRODUCT_NAME, 'OpenClaude Desktop');
-  assert.equal(identity.PUBLISHER, 'OpenClaude');
-  assert.equal(identity.APP_ID, 'OpenClaude.Desktop');
-  assert.equal(identity.EXE_NAME, 'OpenClaude Desktop.exe');
+  assert.equal(identity.PRODUCT_NAME, 'Agentic Studio');
+  assert.equal(identity.PUBLISHER, 'Agentic Studio');
+  assert.equal(identity.APP_ID, 'AgenticStudio.Desktop');
+  assert.equal(identity.DATA_DIR_NAME, 'OpenClaude Desktop', 'the pre-rename data folder is pinned');
+  assert.equal(identity.EXE_NAME, 'Agentic Studio.exe');
   assert.equal(PRODUCT_NAME, identity.PRODUCT_NAME);
   assert.equal(PUBLISHER, identity.PUBLISHER);
   assert.equal(APP_ID, identity.APP_ID);
+  assert.equal(DATA_DIR_NAME, identity.DATA_DIR_NAME);
   assert.equal(EXE_NAME, identity.EXE_NAME);
-  assert.equal(installerFileName(pkg.version), `OpenClaude-Desktop-${pkg.version}-win32-x64-setup.exe`);
+  assert.equal(installerFileName(pkg.version), `Agentic-Studio-${pkg.version}-win32-x64-setup.exe`);
 
   const main = fs.readFileSync(path.join(appRoot, 'electron/main.cjs'), 'utf8');
   assert.match(main, /app\.setName\(PRODUCT_NAME\)/);
@@ -80,11 +82,13 @@ test('the NSIS script installs per user with branded shortcuts and an Add/Remove
 test('uninstall asks before deleting user data and keeps it by default and in silent runs', () => {
   const script = renderNsis(sample());
   const prompt = script.indexOf('Also delete your conversations');
-  const deleteData = script.indexOf('RMDir /r "$APPDATA\\${PRODUCT_NAME}"');
+  const deleteData = script.indexOf('RMDir /r "$APPDATA\\${DATA_DIR_NAME}"');
   assert.ok(prompt > 0 && deleteData > prompt, 'data deletion must come only after the explicit prompt');
   assert.ok(script.includes('MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2'), 'No must be the default button');
   assert.ok(script.includes('IDNO keep_user_data'));
   assert.ok(script.includes('IfSilent keep_user_data'), 'an unattended uninstall must never delete conversations');
+  assert.ok(script.includes('$APPDATA\\${DATA_DIR_NAME}'), 'uninstall deletes the pinned legacy data folder');
+  assert.ok(!script.includes('$APPDATA\\${PRODUCT_NAME}'), 'uninstall must not target a new empty data folder');
   assert.ok(script.includes('OpenCode\'s own sign-in data is managed by OpenCode and is not removed'));
   assert.ok(script.includes('could not find its install marker'));
   const silentMarkerSkip = script.indexOf('IfSilent uninstall_done');
@@ -140,7 +144,7 @@ test('the staged app is measured for size and its deepest relative path', (t) =>
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-measure-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'resources', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'OpenClaude Desktop.exe'), '12345');
+  fs.writeFileSync(path.join(dir, 'Agentic Studio.exe'), '12345');
   fs.writeFileSync(path.join(dir, 'resources', 'harness', 'entry.mjs'), 'export {};');
   const measured = measureAppDir(dir);
   assert.equal(measured.bytes, 5 + 10);

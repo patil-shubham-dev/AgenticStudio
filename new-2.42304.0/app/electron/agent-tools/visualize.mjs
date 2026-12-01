@@ -1,5 +1,5 @@
 // R4g-mcp MA-2: the built-in visualize tools (show_widget, read_me) of Claude Desktop 2.42304.0, served to every core
-// through OpenClaude Desktop's own MCP server. Official: main index.chunk-BaLvO2wi.js `A` (getImagineServerDef) builds
+// through Agentic Studio's own MCP server. Official: main index.chunk-BaLvO2wi.js `A` (getImagineServerDef) builds
 // the "visualize" server from the tool array `b` and the handler `S`; index.chunk-D89SZXs4.js gates it with GrowthBook
 // 3444158716 (`l()`), which the host turns on by product decision D35. The definitions, the read_me text and the widget
 // template come unchanged from electron/generated/visualize/imagine-server.cjs (scripts/extract-visualize.mjs), bound

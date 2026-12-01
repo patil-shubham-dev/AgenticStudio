@@ -11,7 +11,7 @@ if (process.platform !== 'win32') throw new Error('win-install-smoke.mjs must ru
 const packageJson = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'package.json'), 'utf8'));
 const setup = process.argv[2] ? path.resolve(process.argv[2]) : path.join(path.resolve(import.meta.dirname, '..', '..', 'releases'), installerFileName(packageJson.version));
 if (!fs.existsSync(setup)) throw new Error(`Installer not found: ${setup}. Run npm run package:win first.`);
-const userData = path.join(process.env.APPDATA ?? '', identity.PRODUCT_NAME);
+const userData = path.join(process.env.APPDATA ?? '', identity.DATA_DIR_NAME);
 if (fs.existsSync(userData) && process.env.OPENCLAUDE_SMOKE_ALLOW_EXISTING_DATA !== '1') throw new Error(`Refusing smoke test because existing user data was found at ${userData}. Set OPENCLAUDE_SMOKE_ALLOW_EXISTING_DATA=1 only to verify preservation without deleting it.`);
 // A running instance writes its own data (GPU caches, SQLite -wal sidecars) while the
 // test runs, so later changes cannot be attributed to the installer. Refuse without an
@@ -40,7 +40,7 @@ const dataBefore = dataSnapshot();
 const rowsOf = (snapshot) => new Map((snapshot ?? '').split('\n').filter(Boolean).map((row) => [row.split('|')[0], row]));
 const preview = (rows, cap = 10) => rows.slice(0, cap).map((row) => `  ${row.split('|')[0]}`).join('\n');
 // What the smoke test may conclude about user data on this machine: a running
-// OpenClaude Desktop rewrites its own cache files while the test runs, so only the
+// Agentic Studio rewrites its own cache files while the test runs, so only the
 // destructive cases an uninstaller could cause are failures — a file gone, or one
 // whose size changed. Rewrites and additions by the live app are reported, not failed.
 const verifyUserDataUntouched = () => {
@@ -102,8 +102,8 @@ const desktopShortcut = path.join(process.env.USERPROFILE ?? '', 'Desktop', `${i
 const desktopShortcutBefore = fs.existsSync(desktopShortcut);
 const uninstallKey = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${identity.PRODUCT_NAME}`;
 const appKey = `HKCU\\Software\\${identity.PUBLISHER}\\${identity.PRODUCT_NAME}`;
-const MARKER = '.openclaude-desktop';
-const MARKER_BACKUP = '.openclaude-desktop.install';
+const MARKER = '.agentic-studio';
+const MARKER_BACKUP = '.agentic-studio.install';
 
 /** One REG_SZ/DWORD value under HKCU, or null when the key/value is absent. */
 const regValue = (key, name) => {

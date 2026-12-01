@@ -139,7 +139,7 @@ export function classifyWorktreeError(error, { worktrees = worktreesModule } = {
   if (stage === 'worktree_add' || stage === undefined) {
     // worktree-prepare.mjs worktreeGitFailure's own first lines (the error may have lost its cause on the way).
     if (/^Git is required to use a worktree\./.test(text(error.message))) return 'git_not_found';
-    if (/^Your system blocked OpenClaude Desktop from running Git\./.test(text(error.message))
+    if (/^Your system blocked Agentic Studio from running Git\./.test(text(error.message))
       || /^Git is installed but isn’t working\./.test(text(error.message))) return 'git_startup_failed';
   }
   if (stage === 'worktree_add') {

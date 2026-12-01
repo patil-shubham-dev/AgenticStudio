@@ -2,7 +2,7 @@
 // scripts/extract-turn-plan.mjs). The generator checks each adapter still stands for the same original declaration.
 //
 // growthBookOn  index.chunk-muI2IV6k.js LZ (`hy`): a GrowthBook flag. The ccd_turn tools read one flag, ht() =
-//               LZ("2371478310"). OpenClaude Desktop has no GrowthBook; the user asked for the task list in every session
+//               LZ("2371478310"). Agentic Studio has no GrowthBook; the user asked for the task list in every session
 //               ("把这个 to do UI 也弄上"), so that flag is on here, like the turn box itself (D10 presets). Every other
 //               flag is off, the host's usual default (D29/D31).
 // logEvent      index.chunk-muI2IV6k.js iz (`Q`): event logging (desktop_ccd_turn_scope). Nothing is sent (D17).

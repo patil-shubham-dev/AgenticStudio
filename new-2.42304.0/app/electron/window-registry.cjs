@@ -1,7 +1,7 @@
 // Window registry: every main (session) window of this process, the layout each one shows (its primary
 // session and, in split view, the sessions of its extra panes), where desktop events go, and which windows to
 // restore on the next launch. Claude Desktop 2.31226.0 keeps one main window whose "dframe-pane-host" (shared-23 a1)
-// shows a primary pane and up to nine extra session panes in a grid; OpenClaude Desktop allows several main windows
+// shows a primary pane and up to nine extra session panes in a grid; Agentic Studio allows several main windows
 // (File › New Window, a session's "Open in new window"), each with its own grid.
 // Pure apart from the injected fs / timers / BrowserWindow, so it is unit-testable (tests/window-registry.test.mjs).
 //

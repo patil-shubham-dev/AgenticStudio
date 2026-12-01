@@ -131,7 +131,7 @@ test('a session kept awake from its row menu holds the Mac awake while it runs, 
 test('completion banners carry the session title and are skipped only while the session is in view',()=>{
  assert.equal(desktop.notificationTitle({name:'  Fix\n\tthe   bug '}),'Fix the bug');
  assert.equal(desktop.notificationTitle({name:'',preview:'Write tests'}),'Write tests');
- assert.equal(desktop.notificationTitle({}),'OpenClaude Desktop');
+ assert.equal(desktop.notificationTitle({}),'Agentic Studio');
  assert.equal(desktop.notificationTitle({name:'x'.repeat(120)}),'x'.repeat(100)+'…');
  const run=(viewing,focused)=>{const calls=[];class Notice extends EventEmitter{static isSupported(){return true;}constructor(options){super();calls.push(['notice',options]);}show(){calls.push('notice-show');}close(){}}
   const service=createDesktopSettings({app:{dock:{setBadge:v=>calls.push(['badge',v]),bounce(){}}},powerMonitor:Object.assign(new EventEmitter(),{isOnBatteryPower:()=>false}),powerSaveBlocker:{start:()=>1,stop(){}},Notification:Notice,

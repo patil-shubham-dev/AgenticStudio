@@ -4,6 +4,7 @@ import os from 'node:os';
 import { createRequire } from 'node:module';
 
 export const defaultCoworkReference = () => process.env.OPENCLAUDE_COWORK_REF || path.join(os.homedir(), 'cowork-ref');
+export const defaultWindowsCoworkReference = () => process.env.OPENCLAUDE_COWORK_WIN_REF || path.join(os.homedir(), 'cowork-win-ref');
 const files = {
   kernel: 'vm-bundle/vmlinuz',
   initrd: 'vm-bundle/initrd-micro',
@@ -12,12 +13,14 @@ const files = {
   nativeEntry: 'claude-unpacked/node_modules/@ant/claude-swift/js/index.js',
   nativeImage: 'claude-unpacked/node_modules/@ant/claude-swift/build/Release/swift_addon.node',
 };
+const windowsFiles = {
+  service: 'cowork-svc.exe',
+  disk: 'smol-bin.x64.vhdx',
+};
 
-// Read-only discovery. Do not require the addon, boot a VM, follow session-data
-// into Claude's live instance, scan credentials, or read session logs here.
-export async function inspectCoworkReference({ root = defaultCoworkReference(), platform = process.platform, arch = process.arch } = {}) {
-  const base = path.resolve(root), assets = {}, missing = [];
-  for (const [key, relative] of Object.entries(files)) {
+async function inspectFiles(base, manifest) {
+  const assets = {}, missing = [];
+  for (const [key, relative] of Object.entries(manifest)) {
     const file = path.join(base, relative);
     try {
       const realPath = await fs.realpath(file), stat = await fs.stat(realPath);
@@ -25,6 +28,13 @@ export async function inspectCoworkReference({ root = defaultCoworkReference(), 
       assets[key] = { path: file, realPath, bytes: stat.size, linked: realPath !== file };
     } catch { missing.push(key); }
   }
+  return { assets, missing };
+}
+
+// Read-only discovery. Do not require the addon, boot a VM, follow session-data
+// into Claude's live instance, scan credentials, or read session logs here.
+export async function inspectCoworkReference({ root = defaultCoworkReference(), platform = process.platform, arch = process.arch } = {}) {
+  const base = path.resolve(root), result = await inspectFiles(base, files), { assets, missing } = result;
   const supported = platform === 'darwin' && arch === 'arm64';
   return {
     root: base, supported, assets, missing, assetsAvailable: supported && missing.length === 0,
@@ -32,6 +42,19 @@ export async function inspectCoworkReference({ root = defaultCoworkReference(), 
     // A complete runtime also needs SDK provisioning and an app-owned VM bundle.
     readyToRun: false,
     pending: ['on-demand-vm-provisioning', 'runtime-verification'],
+  };
+}
+
+// Windows uses the signed service and a VHDX instead of the macOS Swift VM addon.
+// Discovery is deliberately separate so a Windows build can fail closed until its
+// service protocol is implemented; it never treats the disk image as executable code.
+export async function inspectWindowsCoworkReference({ root = defaultWindowsCoworkReference(), platform = process.platform, arch = process.arch } = {}) {
+  const base = path.resolve(root), { assets, missing } = await inspectFiles(base, windowsFiles);
+  const supported = platform === 'win32' && arch === 'x64';
+  return {
+    root: base, supported, assets, missing, assetsAvailable: supported && missing.length === 0,
+    readyToRun: false,
+    pending: ['cowork-service-protocol', 'vm-provisioning', 'runtime-verification'],
   };
 }
 

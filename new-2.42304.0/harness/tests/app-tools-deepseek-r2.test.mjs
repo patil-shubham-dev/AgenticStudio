@@ -25,7 +25,10 @@ const APP_TOOL = 'mcp__code_desktop__ping'
 /** The app's side of the channel (agent-tools-host.cjs serve): ping answers, hang never does. */
 async function fakeChannel(dir, token) {
   const seen = { hellos: [], calls: [], cancels: [] }
-  const socketPath = path.join(dir, 's')
+  // Windows has no filesystem unix sockets (production listens on a named pipe — agent-tools-host.cjs); mirror it.
+  const socketPath = process.platform === 'win32'
+    ? `\\\\.\\pipe\\openclaude-tools-test-${process.pid}-${Math.random().toString(36).slice(2)}`
+    : path.join(dir, 's')
   const server = net.createServer((socket) => {
     let buffer = ''
     let hello = null

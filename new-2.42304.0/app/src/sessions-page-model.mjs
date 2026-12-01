@@ -15,12 +15,13 @@ export function sessionPageRecord(session,{state={},metadata={},repoIdentities={
       repoInfo:session.repoInfo??(identity?.isRepo?{owner:identity.owner,name:identity.name}:undefined)}},
     hostSession:session};
 }
-// engine: boot.core; its btwChildSessions capability turns on nested_less_side_chats (shared-11 Nu).
-export function sessionPageRows(sessions,{surface='code',query='',sortBy='type',engine,...context}={}) {
+// engine: boot.core; its btwChildSessions capability turns on nested_less_side_chats (shared-11 Nu), unless Show ›
+// Side chats lists the /btw children as rows (E81: `sideChatRowsShown`).
+export function sessionPageRows(sessions,{surface='code',query='',sortBy='type',engine,sideChatRowsShown=false,...context}={}) {
   const seen=new Set(),lower=query.trim().toLowerCase();
   const unique=sessions.filter(session=>session?.id&&!seen.has(session.id)&&seen.add(session.id));
   // R3-nested NBS-3: gd lists a Code row only when ra(e.source.data) (shared-11 pb) holds, before the surface filter.
-  const inParentTabs=parentTabChildIds(unique,context.metadata,engine);
+  const inParentTabs=parentTabChildIds(unique,context.metadata,engine,sideChatRowsShown);
   const rows=unique.map(session=>sessionPageRecord(session,{...context,inParentTabs})).filter(row=>isListedSession(row.source.data))
     .filter(row=>isSessionArchived(row)===(surface==='archived')&&(!lower||(row.title??'').toLowerCase().includes(lower)));
   return sortSessionPageRows(rows,!!lower&&sortBy==='type');

@@ -2,7 +2,7 @@
 // versioned `releases` list: {version, date, entries: [{surface, kind, text}]}, newest first). This client has a
 // single surface, so an entry is {version, date, items: [{kind, text}]}; `limits` is the local "Known limits"
 // footnote. Text may hold [[keys]] (keycaps) and `code` spans (I, :5071-5094).
-// OpenClaude Desktop is a frame for many agent cores, so the notes are core-neutral: DeepSeek Harness appears only as
+// Agentic Studio is a frame for many agent cores, so the notes are core-neutral: DeepSeek Harness appears only as
 // the built-in core (a product name), never as "the assistant" every user runs.
 // Every shipped version needs its entry (scripts/verify-release-notes.mjs fails the build otherwise), or the What’s new
 // nudge never comes back after an update.
@@ -66,7 +66,7 @@ export const RELEASE_NOTES = Object.freeze([
     ],
     limits: [
       "Some commands, such as /fork, /review and /rewind, depend on the running core; the slash menu says when one isn’t available.",
-      "Sessions started outside OpenClaude Desktop, or before you switched cores, don’t appear in the sidebar.",
+      "Sessions started outside Agentic Studio, or before you switched cores, don’t appear in the sidebar.",
       "Removing a session hides it here only, unless the core can delete its own history.",
       "Some cores can’t add MCP servers or turn skills on or off from Settings; use that core’s own configuration.",
       "Usage counts and cost estimates come from records on this Mac, not from your provider’s bill.",

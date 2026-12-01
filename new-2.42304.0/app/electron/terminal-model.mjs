@@ -142,7 +142,33 @@ export function isBusyProcess(foreground, shell, idle = null, { platform = globa
 // see would run later). Returns null when acceptable, else the reason.
 
 const SHELL_HOOK_NAMES = /\b(?:PROMPT_COMMAND|PS[0-4]|PROMPT|RPROMPT|RPS1|HISTFILE|HISTCONTROL|histchars|ZDOTDIR|STTY|KEYBOARD_HACK|module_path|fpath|MAILPATH|MAILCHECK|precmd|preexec|chpwd|periodic|zshexit|zshaddhistory|TRAP[A-Z]+|command_not_found_handler?|BASH_ENV|ENV)\b/;
-export function commandProblem(command) {
+/**
+ * The command language of a shell path, for checks that are syntax, not policy: "powershell-5" (Windows PowerShell
+ * 5.1, no `&&` or `||`), "powershell" (pwsh 6+, both accepted), "cmd", or "posix" for anything else. An unknown or
+ * absent shell is "posix": nothing here can be stricter than the line the user is about to approve.
+ */
+export function shellFlavor(shell) {
+  const name = String(shell ?? "").split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
+  if (name === "powershell") return "powershell-5";
+  if (name === "pwsh") return "powershell";
+  if (name === "cmd") return "cmd";
+  return "posix";
+}
+// `&&` / `||` outside single or double quotes. Quoted text is data (a commit message, a grep pattern), not syntax.
+function unquotedOperators(line) {
+  let single = false, double = false;
+  for (let index = 0; index < line.length; index++) {
+    const char = line[index];
+    if (char === "\\" && !single) { index += 1; continue; }
+    if (single) { if (char === "'") single = false; continue; }
+    if (double) { if (char === '"') double = false; continue; }
+    if (char === "'") single = true;
+    else if (char === '"') double = true;
+    else if ((char === "&" || char === "|") && line[index + 1] === char) return char + char;
+  }
+  return null;
+}
+export function commandProblem(command, { shell = null } = {}) {
   if (typeof command !== "string" || !command.trim()) return "The command is empty.";
   if (command.length > MAX_COMMAND_CHARS) return "The command is too long.";
   if (/[\r\n]/.test(command)) return "The command must be a single line.";
@@ -181,6 +207,11 @@ export function commandProblem(command) {
   }
   if (single || double || back) return "The command has an unclosed quote.";
   if (depth !== 0) return "The command has unbalanced parentheses.";
+  // Windows PowerShell 5.1 (the fallback when pwsh is not installed) rejects `&&` and `||` with "The token '&&' is not
+  // a valid statement separator in this version." Refusing before the approval card means the model retries with
+  // syntax that runs, instead of the user approving a line that can only fail.
+  const operator = shellFlavor(shell) === "powershell-5" ? unquotedOperators(line) : null;
+  if (operator) return `Windows PowerShell 5.1 does not accept ${operator}. Run one command per call, or separate them with \`;\` (note that \`;\` continues even when the earlier command fails).`;
   const words = line.split(/[\s;|&()]+/);
   const opens = words.filter((word) => ["if", "for", "while", "until", "case", "select"].includes(word)).length;
   const closes = words.filter((word) => ["fi", "done", "esac"].includes(word)).length;

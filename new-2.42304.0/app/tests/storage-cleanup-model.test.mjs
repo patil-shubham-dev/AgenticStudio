@@ -92,7 +92,7 @@ test('every string the dialog shows has a zh-CN entry', (context) => {
     cleanupOutcome({ removedCount: 0, deletedCount: 2, skippedCount: 0, failedCount: 0, cancelled: true }, remove).success,
     ...['Clean up inactive sessions', 'Clean up inactive sessions…', 'Checking inactive sessions…', 'Inactive for at least', '{days} days', 'at least {size}',
       'and {count} more', 'Untitled', 'Stop', 'Cancel', 'Removing…', 'Deleting…', 'Couldn’t work out what to clean up. Try again.',
-      'Cleanup didn’t finish. Try again.', 'Clear cache and restart…', 'Clear cached web content and restart OpenClaude Desktop?',
+      'Cleanup didn’t finish. Try again.', 'Clear cache and restart…', 'Clear cached web content and restart Agentic Studio?',
       'You stay signed in. Open conversations and tasks are kept; the app closes and reopens.', 'Clear and restart', 'Error clearing cache'].map((text) => t(text)),
   ];
   const english = strings.filter((text) => /^[\x00-\x7f…’·]+$/.test(text.replace(/\d+|x/g, '')));

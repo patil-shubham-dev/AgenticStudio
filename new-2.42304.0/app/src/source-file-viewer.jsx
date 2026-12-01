@@ -8,6 +8,7 @@ import { fileDownloadPlan } from './file-download-model.mjs';
 import { SourceFileGoToLine } from "./source-file-go-to-line.jsx";
 import { SourceFileEditor } from "./source-file-editor.jsx";
 import { getFileEditor } from "./file-edit-store.mjs";
+import { hasReplacementLoss } from "./generated/code-current/file-text-decoding.mjs";
 import { DEFAULT_FILE_VIEW_SETTINGS, scrollPastEndPadding, whitespaceTheme } from "./file-view-settings.mjs";
 import React, { startTransition, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "./icons";
@@ -610,17 +611,46 @@ export function SourceSessionFileViewer({ file, scopeKey, sessionId, onSaveFile,
   const editor = useMemo(() => file.editHash ? getFileEditor({ key: scopeKey, path: file.path, sessionId,
     text: file.text, hash: file.editHash, save: onSaveFile }) : null, [scopeKey, file.editHash]);
   if (editor) editor.saveFile = onSaveFile;
+  // W14-code r5 pierre review fix — cd2efac6e `fl = Wi(L, dl)`, `Lu = fl && !!Y && X === null && !vu`: in a local
+  // session every text body is qi, the CodeMirror editor, with `readOnly: !Au` (:8250-8310) — pierre File is only its
+  // Suspense fallback. A file this session cannot write (no editHash: outside the session folders, or no hash) reads
+  // in the editor, read-only, keeping showWhitespace, scrollPastEnd, comments and attach-selection.
+  const readOnly = useMemo(() => !file.editHash && sessionId ? readOnlyFileEditor({ key: scopeKey, path: file.path, sessionId }) : null,
+    [scopeKey, file.path, file.editHash, sessionId]);
+  readOnly?.sync(file.text);
   const viewKey = scopeKey ?? props.memoryKey ?? file.path;
   return editor ? <EditableFileViewer key={viewKey} {...props} file={file} scopeKey={scopeKey} editor={editor} />
-    : <SourceFileViewer key={viewKey} {...props} file={file} scopeKey={scopeKey} />;
+    : <SourceFileViewer key={viewKey} {...props} file={file} scopeKey={scopeKey} editor={readOnly} />;
+}
+// The editor store shape SourceFileEditor reads (file-edit-store.mjs getFileEditor), for a body that never changes:
+// `readOnly` turns on qi's Wa (EditorState.readOnly + drawSelection cursorBlinkRate 0); nothing is dirty, saved or
+// auto-saved, and it is not in the edit guards' map. sync() takes the re-read text (idempotent, during render).
+export function readOnlyFileEditor({ key, path, sessionId }) {
+  let state = { text: "", baseText: "", baseHash: null, saving: false, error: null };
+  const resolved = () => Promise.resolve();
+  return {
+    key, path, sessionId, readOnly: true, readHash: null, saveFile: null, autoSave: false, attached: false, dirty: false,
+    sync(text) { if (typeof text === "string" && text !== state.text) state = { ...state, text, baseText: text }; },
+    getSnapshot: () => state, subscribe: () => () => {}, attachView: () => () => {},
+    setAutoSave() {}, change() {}, reset() {}, discard() {}, flushAutoSave: resolved, save: resolved,
+  };
 }
 function EditableFileViewer({ editor, file, onEdit, ...props }) {
   const state = useSyncExternalStore(editor.subscribe, editor.getSnapshot, editor.getSnapshot);
   useLayoutEffect(() => { if (editor.dirty) onEdit?.(); }, [editor, state, onEdit]);
-  return <SourceFileViewer {...props} file={{ ...file, text: state.text }} editor={editor} editState={state} />;
+  // cd2efac6e Hy: while this view is mounted its own error bar shows a failed save; once it detaches, a failed
+  // auto-save toasts (source-file-edit-guard.jsx).
+  useEffect(() => editor.attachView(), [editor]);
+  // cd2efac6e Su = vd(Y.contents, Y.fileSize): the read text (not the draft) is not valid UTF-8.
+  const invalidUtf8 = typeof file.text === "string" && hasReplacementLoss(file.text, file.size);
+  return <SourceFileViewer {...props} file={{ ...file, text: state.text }} editor={editor} editState={state} invalidUtf8={invalidUtf8} />;
 }
-export function SourceFileViewer({ file, presentation = "pane", displayPath, fullPath, line, endLine, scrollNonce, scopeKey, onCopyPath, onViewAsText, renderMarkdown, findRequest = null, contentFind = null, lister = null, showHeader = true, viewMode, onViewModeChange, defaultView, memoryKey = null, settings = DEFAULT_FILE_VIEW_SETTINGS, editor = null, editState = null, onAttachFile, onAttachSelection, onDownload, downloading = false, canLoadDocument = false, onCopyImage, onSaveComment, onDeleteComment, fileMenu = null, previewFrame = null, cardActions = null }) {
+export function SourceFileViewer({ file, presentation = "pane", displayPath, fullPath, line, endLine, scrollNonce, scopeKey, onCopyPath, onViewAsText, renderMarkdown, findRequest = null, contentFind = null, lister = null, showHeader = true, viewMode, onViewModeChange, defaultView, memoryKey = null, settings = DEFAULT_FILE_VIEW_SETTINGS, editor = null, editState = null, invalidUtf8 = false, onAttachFile, onAttachSelection, onDownload, downloading = false, canLoadDocument = false, onCopyImage, onSaveComment, onDeleteComment, fileMenu = null, previewFrame = null, cardActions = null }) {
   const dirty = !!editor?.dirty;
+  // cd2efac6e qu = Ku && !Su: a file that is not valid UTF-8 never auto-saves (Ju: its Save/Cancel show while dirty).
+  // qi with readOnly (cbd02b8f2 `F = ze && !O`): no Tab indentation (nor its hint) in a read-only editor.
+  const editorSettings = editor?.readOnly ? { ...settings, autoSave: false, tabIndents: false }
+    : invalidUtf8 && settings.autoSave !== false ? { ...settings, autoSave: false } : settings;
   const reason = fileTabReason(file);
   const media = FILE_MEDIA_KINDS.includes(reason) ? reason : null;
   // Xt (:2649): a file kind with a preview. en (:2655): the source shows first
@@ -643,7 +673,8 @@ export function SourceFileViewer({ file, presentation = "pane", displayPath, ful
   // Find in file (Yi / Xi): ⌘F in the viewer or the pane menu's "Find in file" (findRequest bumps) opens the bar on
   // the source; Escape closes it and puts the focus back in the viewer.
   const searchable = !media && !reason && typeof file.text === "string";
-  const [find, setFind] = useState({ open: false, query: "", index: -1, nonce: 0, options: getSearchOptions() });
+  // scrollNonce is zs's m: setQuery, toggleOption and next/prev bump it, so the editor re-reveals the hit (Jo Pr).
+  const [find, setFind] = useState({ open: false, query: "", index: -1, nonce: 0, scrollNonce: 0, options: getSearchOptions() });
   const findInput = useRef(null);
   const root = useRef(null);
   const editorApi = useRef(null);
@@ -676,13 +707,13 @@ export function SourceFileViewer({ file, presentation = "pane", displayPath, ful
       setContinuedSearch({ initial: initialSearch, result });
       if (result.partial && index >= result.matches.length - 1) return;
     }
-    setFind(value => ({ ...value, index: stepFindIndex(index, delta, result.matches.length) }));
+    setFind(value => ({ ...value, index: stepFindIndex(index, delta, result.matches.length), scrollNonce: value.scrollNonce + 1 }));
   }, [searchResult, initialSearch, index, matches.length, file.text, find.query, find.options]);
   const toggleFindOption = key => {
     const options = rememberSearchOptions({ ...find.options, [key]: !find.options[key] });
     const line = matches[index]?.line ?? editorApi.current?.caret()?.line;
     const result = searchInText(file.text, find.query, options);
-    setFind(value => ({ ...value, options, index: firstMatchFrom(result.matches, line) }));
+    setFind(value => ({ ...value, options, index: firstMatchFrom(result.matches, line), scrollNonce: value.scrollNonce + 1 }));
   };
   useEffect(() => { if (find.open) { findInput.current?.focus(); findInput.current?.select(); } }, [find.open, find.nonce]);
   const lastRequest = useRef(findRequest);
@@ -693,9 +724,10 @@ export function SourceFileViewer({ file, presentation = "pane", displayPath, ful
     appliedContentFind.current=contentFind;
     const options=contentFind.findOptions??getSearchOptions(),result=searchInText(file.text,contentFind.findQuery,options);
     setShowSource(true);onViewModeChange?.('source');
-    setFind(value=>({...value,open:true,query:contentFind.findQuery,options,index:firstMatchFrom(result.matches,contentFind.line),nonce:value.nonce+1}));
+    setFind(value=>({...value,open:true,query:contentFind.findQuery,options,index:firstMatchFrom(result.matches,contentFind.line),nonce:value.nonce+1,scrollNonce:value.scrollNonce+1}));
   },[contentFind,searchable,file.text,onViewModeChange]);
-  const findProps = useMemo(() => (find.open ? { matches, index } : null), [find.open, matches, index]);
+  // Jo's findHighlight carries the query, options and scrollNonce (cd2efac6e dh); the editor settles only for the same query.
+  const findProps = useMemo(() => (find.open ? { query: find.query, options: find.options, matches, index, scrollNonce: find.scrollNonce } : null), [find.open, find.query, find.options, find.scrollNonce, matches, index]);
   const preview = canToggle && !showSource ? kind : null;
   const [loadedImage, setLoadedImage] = useState(null);
   const imageSource = media === 'image' ? filePreviewUrl(fullPath || file.path) : preview?.kind === 'svg' ? svgPreviewUrl(file.text) : null;
@@ -765,7 +797,7 @@ export function SourceFileViewer({ file, presentation = "pane", displayPath, ful
             ? <SourceFileMarkdown text={file.text} renderMarkdown={renderMarkdown} typography={presentation === "pane" ? "epitaxy" : "document"} />
             : preview?.kind === "csv"
               ? <SourceFileCsv text={file.text} delimiter={preview.delimiter} presentation={presentation === "pane" ? "pane" : "document"} truncatedUpstream={!!file.truncated} />
-              : editor ? <SourceFileEditor onSaveComment={onSaveComment} onDeleteComment={onDeleteComment} apiRef={editorApi} onGoToLine={openGoToLine} onAttachFile={onAttachFile} onAttachSelection={onAttachSelection} onDownload={downloadAvailable ? onDownload : null} downloading={downloading} editor={editor} settings={settings} line={line} endLine={endLine} scrollNonce={scrollNonce} find={findProps} />
+              : editor ? <SourceFileEditor onSaveComment={onSaveComment} onDeleteComment={onDeleteComment} apiRef={editorApi} onGoToLine={openGoToLine} onAttachFile={onAttachFile} onAttachSelection={onAttachSelection} onDownload={downloadAvailable ? onDownload : null} downloading={downloading} editor={editor} settings={editorSettings} line={line} endLine={endLine} scrollNonce={scrollNonce} find={findProps} />
               : <SourceFileCode path={file.path} text={file.text} line={line} endLine={endLine} scrollNonce={scrollNonce} scopeKey={scopeKey} find={findProps} settings={settings} />;
   return <div ref={root} tabIndex={-1} onMouseDown={(event) => {
     // Keep keyboard Find scoped to the file after clicking its read-only code.
@@ -784,23 +816,39 @@ export function SourceFileViewer({ file, presentation = "pane", displayPath, ful
         Jo puts the actions after the Yo lead. */}
     {showHeader && <div className="epitaxy-panel-subheader sfv-subheader">
       <SourceFileBreadcrumb displayPath={displayPath} fullPath={fullPath} onCopyPath={onCopyPath} lister={lister} segmentMenu={segmentMenu} />
-      {dirty && (!settings.autoSave || editState.error) && <><SourceSettingsButton size="xxs" variant="ghost" disabled={editState.saving} onClick={() => editor.discard()}>{t('Cancel')}</SourceSettingsButton>
+      {dirty && (!editorSettings.autoSave || editState.error) && <><SourceSettingsButton size="xxs" variant="ghost" disabled={editState.saving} onClick={() => editor.discard()}>{t('Cancel')}</SourceSettingsButton>
         <SourceSettingsButton size="xxs" variant="secondary" busy={editState.saving} disabled={!!editState.error} onClick={() => void editor.save()}>{t('Save')}</SourceSettingsButton></>}
       {canToggle && <SourceViewToggle showingSource={showSource} onToggle={() => { setShowSource(!showSource); onViewModeChange?.(showSource ? "preview" : "source"); }} />}
     </div>}
+    {/* cd2efac6e Zd children after the subheader: xb (the UTF-8 banner), wb (Js, find), Tb (Qs, go to line), Eb (the
+        save error), then the body. xb: tm = Su && Au && Lu && $p && !(U && Ii !== null), role=status, the copy by
+        the auto-save setting (Ku). */}
+    {invalidUtf8 && editor && !preview && !reason && typeof file.text === "string" && !(dirty && editState?.error) &&
+      <div role="status" className="sfv-invalid-utf8">{editorSettings.autoSave !== false
+        ? t("This file isn’t valid UTF-8, so it’s saved only when you press Save. A save writes each {replacement} to the file, and the original characters are lost.", { replacement: "\uFFFD" })
+        : t("This file isn’t valid UTF-8. A save writes each {replacement} to the file, and the original characters are lost.", { replacement: "\uFFFD" })}</div>}
     {goTo && <SourceFileGoToLine caret={goTo} onGo={(line, column) => { setGoTo(null); editorApi.current?.go(line, column); }}
       onClose={focus => { setGoTo(null); if (focus) editorApi.current?.focus(); }} />}
-    {editState?.error && <div role="alert" className="sfv-edit-error"><span>{t(editState.error.status === 'denied'
+    {/* Eb: `U && Ii &&` div[role=alert] with the "flex-1 text-body text-primary" message, the xxs ghost Discard and
+        (not denied) the xxs secondary Try again / Save anyway / Override, both disabled while saving (Vi).
+        W14-code r4 r4pa-c08: a save refused for a Git-hook tool key (deniedReason "hook_manager_package_key",
+        electron/file-editor.cjs) shows 2e/xV1HXgZ, and while auto-save runs (qu = Ku && !Su) the xxs secondary "Save"
+        that writes the current text again. */}
+    {editState?.error && <div role="alert" className="sfv-edit-error"><span>{t(editState.error.status === 'denied' && editState.error.deniedReason === 'hook_manager_package_key'
+      ? 'This edit changes Git-hook tool settings in package.json (lint-staged, husky, commitlint, …), which can’t be saved from this panel. Make that change in your editor or terminal; other package.json edits save normally.'
+      : editState.error.status === 'denied'
       ? 'This file can’t be saved. Its path is outside the working directory, or this is a remote session.'
       : editState.error.status === 'conflict' ? editState.error.currentHash === null
         ? 'This file was deleted on disk since you started editing.' : 'This file changed on disk since you started editing.'
         : 'Couldn’t save this file.')}</span>
       <SourceSettingsButton size="xxs" variant="ghost" disabled={editState.saving} onClick={() => editor.discard()}>{t('Discard')}</SourceSettingsButton>
-      {editState.error.status !== 'denied' && <SourceSettingsButton size="xxs" busy={editState.saving} onClick={() => void editor.save({ override: true })}>
+      {editState.error.status !== 'denied' && <SourceSettingsButton size="xxs" variant="secondary" busy={editState.saving} onClick={() => void editor.save({ override: true })}>
         {t(editState.error.status !== 'conflict' ? 'Try again' : editState.error.currentHash === null ? 'Save anyway' : 'Override')}</SourceSettingsButton>}
+      {editorSettings.autoSave !== false && !invalidUtf8 && editState.error.deniedReason === 'hook_manager_package_key' &&
+        <SourceSettingsButton size="xxs" variant="secondary" busy={editState.saving} onClick={() => void editor.save({ override: true })}>{t('Save')}</SourceSettingsButton>}
     </div>}
     {find.open && searchable && <SourceFileFindBar query={find.query} options={find.options} result={searchResult} onToggle={toggleFindOption} status={findStatus(matches, index)} inputRef={findInput}
-      onQuery={(query) => setFind((value) => ({ ...value, query, index: 0 }))}
+      onQuery={(query) => setFind((value) => ({ ...value, query, index: 0, scrollNonce: value.scrollNonce + 1 }))}
       onNext={() => stepFind(1)} onPrev={() => stepFind(-1)} onClose={closeFind} />}
     <div ref={bodyRef} className="sfv-body" data-popup-open={bodyMenu ? "" : undefined} onContextMenu={fileMenu ? openBodyMenu : undefined} onKeyDown={fileMenu ? openBodyMenu : undefined}>{body}</div>
     {bodyMenuEntries?.length > 0 && <SourceMenu.Popup anchor={bodyRef.current} point={bodyMenu.point} trigger={null} side="bottom" align="start"

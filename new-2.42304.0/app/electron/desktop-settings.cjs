@@ -21,7 +21,7 @@ function desktopPatch(patch){const result={};for(const [key,levels] of Object.en
 // session's title (its name, else its first prompt) — controls and whitespace runs folded to one space, at most 100
 // characters then '…' — so several sessions' banners say which one finished; the app name stands in for an untitled one.
 const NOTIFICATION_TITLE_MAX=100;
-function notificationTitle(metadata,fallback='OpenClaude Desktop'){
+function notificationTitle(metadata,fallback='Agentic Studio'){
  const raw=[metadata?.name,metadata?.preview].find(value=>typeof value==='string'&&value.trim());
  if(!raw)return fallback;
  const text=raw.replace(/[\s\p{Cc}]+/gu,' ').replace(/\p{Cs}/gu,'').trim(),chars=Array.from(text);
@@ -74,7 +74,7 @@ function createDesktopSettings({app,powerSaveBlocker,powerMonitor,Notification,g
  function notifyAgent(id,{title,message}={}){const p=prefs(),level=p.completeNotifications;if(typeof id!=='string'||!getConfig().threadIds.includes(id))return 'unknown';if(level==='off')return 'off';if(getWindow()?.isFocused())return 'focused';
   app.dock?.setBadge('•');if(p.drawAttention)app.dock?.bounce('informational');if(!Notification.isSupported())return 'unsupported';
   const clean=(value,max)=>String(value??'').replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'').trim().slice(0,max);
-  const n=new Notification({title:clean(title,80)||'OpenClaude Desktop',body:clean(message,200),silent:p.notificationSound==='none'});const key=Symbol();notices.set(key,n);n.on('close',()=>notices.delete(key));n.on('click',()=>{getWindow()?.show();getWindow()?.focus();emit({kind:'desktop-navigate',threadId:id});});n.show();return 'sent';}
+  const n=new Notification({title:clean(title,80)||'Agentic Studio',body:clean(message,200),silent:p.notificationSound==='none'});const key=Symbol();notices.set(key,n);n.on('close',()=>notices.delete(key));n.on('click',()=>{getWindow()?.show();getWindow()?.focus();emit({kind:'desktop-navigate',threadId:id});});n.show();return 'sent';}
  function observe(e){eventRevision++;if(e.kind==='workflow'){if(e.run.status==='running')workflowThreads.set(e.run.id,e.run.threadId);else workflowThreads.delete(e.run.id);power();return;}const p=e.params||{};if(e.method==='turn/started'){active.set(p.threadId,p.turn?.id);turnFailed.delete(p.threadId);keepAwake.turnStarted(p.threadId);clearKeptAwake(p.threadId);}if(e.method==='turn/completed'&&active.has(p.threadId)&&(active.get(p.threadId)===p.turn?.id||sessionOperations.isActive?.(p.threadId)===false)){active.delete(p.threadId);if(p.turn?.status==='failed')turnFailed.add(p.threadId);else turnFailed.delete(p.threadId);keepAwake.turnEnded(p.threadId,'completed');if(p.turn.status==='completed')notify('complete',p.threadId);}
  if(e.kind==='request')notify(e.method==='item/tool/requestUserInput'?'question':'permission',p.threadId);
  if((e.kind==='connection'&&!e.connected)||e.kind==='approval-invalidated'){for(const id of active.keys())keepAwake.turnEnded(id,'ended');active.clear();}power();}

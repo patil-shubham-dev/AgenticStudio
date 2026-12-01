@@ -92,7 +92,7 @@ export function validateEnvironmentText(text, { allowTrailingBareKey = false, ch
     if (skipKeys?.has?.(key)) continue;
     if (!KEY.test(key)) return t('Invalid key "{key}". Use letters, numbers, and underscores only.', { key });
     if (key === '__proto__') return t('"{key}" can’t be used as a variable name.', { key });
-    if (checkManagedVars && isManagedEnvKey(key)) return t('"{key}" is managed by OpenClaude Desktop and cannot be overridden.', { key });
+    if (checkManagedVars && isManagedEnvKey(key)) return t('"{key}" is managed by Agentic Studio and cannot be overridden.', { key });
     if (reservedKeys?.some((name) => name.toUpperCase() === key.toUpperCase())) return t('"{key}" can only be set for all sessions, not for one environment.', { key });
   }
   return undefined;
@@ -134,7 +134,7 @@ export function normalizeEnvironment(values, { strict = false } = {}) {
     if (valid) { result[key] = value; continue; }
     if (!strict) continue;
     if (!KEY.test(key) || key === '__proto__') throw new Error(t('Invalid key "{key}". Use letters, numbers, and underscores only.', { key }));
-    if (isManagedEnvKey(key)) throw new Error(t('"{key}" is managed by OpenClaude Desktop and cannot be overridden.', { key }));
+    if (isManagedEnvKey(key)) throw new Error(t('"{key}" is managed by Agentic Studio and cannot be overridden.', { key }));
     throw new Error(t('Invalid environment variables.'));
   }
   return result;

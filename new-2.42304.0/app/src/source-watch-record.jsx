@@ -109,7 +109,7 @@ export function WatchRecordPermissionsDialog({ open, call, onClose }) {
     <div className="mt-3 border border-border-300 rounded-lg divide-y divide-border-300">
       <PermissionRow kind="accessibility" label={t("Accessibility")} description={t("Required for mouse and keyboard tracking and control.")}
         granted={state?.accessibility === true} onRequest={() => request("accessibility")} />
-      <PermissionRow kind="screenRecording" label={t("Screen recording")} description={t("Required for screen visibility. macOS may ask you to restart OpenClaude Desktop.")}
+      <PermissionRow kind="screenRecording" label={t("Screen recording")} description={t("Required for screen visibility. macOS may ask you to restart Agentic Studio.")}
         granted={state?.screenRecording === true} onRequest={() => request("screenRecording")} />
     </div>
   </SourceDialog>;

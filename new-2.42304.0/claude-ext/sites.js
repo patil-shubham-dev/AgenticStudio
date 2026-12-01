@@ -1,4 +1,4 @@
-// Which sites the app lets this call act on. Every execute_tool from OpenClaude Desktop carries allowedHosts: the
+// Which sites the app lets this call act on. Every execute_tool from Agentic Studio carries allowedHosts: the
 // hosts the user allowed for that session (["*"] in Bypass permissions). A tool that would read or act on a page
 // whose host isn't listed — or navigate to one — fails with site_not_allowed and the host, and the app asks the user
 // before calling again. A call without allowedHosts (the acceptance checks) isn't limited.

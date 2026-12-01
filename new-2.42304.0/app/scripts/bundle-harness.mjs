@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 const source = path.resolve(import.meta.dirname, '../../harness');
-const app = path.resolve(import.meta.dirname, '../../releases/OpenClaude Desktop-darwin-arm64/OpenClaude Desktop.app');
+const app = path.resolve(import.meta.dirname, '../../releases/Agentic Studio-darwin-arm64/Agentic Studio.app');
 const target = path.join(app, 'Contents/Resources/harness');
 if (!fs.existsSync(path.join(source, 'node_modules'))) throw new Error('Run npm install in harness/ first: the bundled core needs its node_modules.');
 if (!fs.existsSync(app)) throw new Error(`Package the app first: ${app} is missing.`);

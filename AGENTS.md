@@ -1,6 +1,6 @@
 # AGENTS.md — rules for working in this repository
 
-OpenClaude Desktop: a 1:1 recreation of the Claude Desktop Code interface that drives
+Agentic Studio (formerly OpenClaude Desktop): a 1:1 recreation of the Claude Desktop Code interface that drives
 AI model cores chosen by the user (DeepSeek built in, Codex, Kimi, Qwen, MiniMax,
 Gemini, OpenCode, ZCode, MiMo, or any OpenAI-compatible endpoint). This repo is being
 modified — not started from scratch — into a **new, universal harness**: one engine and

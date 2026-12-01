@@ -6,7 +6,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { guestSessionName } from './session-paths.mjs';
-import { inspectCoworkReference } from './reference.mjs';
+import { inspectCoworkReference, inspectWindowsCoworkReference } from './reference.mjs';
 
 const runFile = promisify(execFile);
 async function verifySdkPayload(binary, payload) {
@@ -109,6 +109,45 @@ export async function provisionCowork({ dataDir, referenceRoot, sdkRoot, inspect
     finally { await fs.rm(temp, {force: true}); }
   }
   return { bundle, sdkVersion: sdk.version, sdkStorageSubpath: path.relative('/', sdkDir), referenceRoot: reference.root };
+}
+
+// Windows service mode keeps the signed VHDX as the service-owned bundle. The
+// service, not the host, owns guest SDK installation; callers must provide the
+// service's SDK subpath/version contract explicitly.
+export async function provisionWindowsCowork({
+  referenceRoot,
+  inspect = inspectWindowsCoworkReference,
+  sdkStorageSubpath = process.env.OPENCLAUDE_COWORK_SDK_SUBPATH,
+  sdkVersion = process.env.OPENCLAUDE_COWORK_SDK_VERSION,
+  hashFile = async file => {
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(file)) hash.update(chunk);
+    return hash.digest('hex');
+  },
+} = {}) {
+  const reference = await inspect({ root: referenceRoot, platform: 'win32', arch: 'x64' });
+  if (!reference.assetsAvailable) throw new Error(`Windows Cowork runtime unavailable: ${reference.supported ? reference.missing.join(', ') : 'Windows x64 required'}.`);
+  if (!sdkStorageSubpath || !sdkVersion) throw new Error('Windows Cowork requires OPENCLAUDE_COWORK_SDK_SUBPATH and OPENCLAUDE_COWORK_SDK_VERSION for guest SDK delivery.');
+  // The guest service resolves this path inside its own root. Reject traversal
+  // and Windows separators instead of forward-slashing them into something else.
+  if (typeof sdkStorageSubpath !== 'string' || sdkStorageSubpath.length > 512 ||
+      sdkStorageSubpath.startsWith('/') || sdkStorageSubpath.includes('\\') ||
+      sdkStorageSubpath.split('/').some(part => part === '..' || part === '' || part === '.')) {
+    throw new Error('Windows Cowork SDK subpath must be a clean relative POSIX path.');
+  }
+  if (typeof sdkVersion !== 'string' || !/^(?:\d+\.\d+\.\d+(?:-[\w.-]+)?|local)$/.test(sdkVersion)) {
+    throw new Error('Windows Cowork SDK version is invalid.');
+  }
+  const diskSha256 = await hashFile(reference.assets.disk.realPath);
+  if (typeof diskSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(diskSha256)) throw new Error('Windows Cowork disk checksum is invalid.');
+  return {
+    bundle: reference.assets.disk.realPath,
+    sdkStorageSubpath,
+    sdkVersion,
+    referenceRoot: reference.root,
+    diskSha256,
+    staging: ['reference-verified', 'disk-hashed', 'sdk-contract-verified'],
+  };
 }
 
 export async function guestWorkspace({ dataDir, sessionId, cwd, readOnly = false }) {

@@ -108,7 +108,7 @@ export class ModelCatalog {
   async load() {
     if (this.cached && Date.now() - this.at < 30000) return this.cached
     const value = await this.fetchProviders()
-    const providers = Array.isArray(value?.providers) ? value.providers : []
+    const providers = (Array.isArray(value?.providers) ? value.providers : []).filter((provider) => isRecord(provider) && typeof provider.id === 'string' && provider.id)
     const defaults = isRecord(value?.default) ? value.default : {}
     const entries = []
     for (const provider of providers) {
@@ -177,6 +177,16 @@ export class ModelCatalog {
       const input = entry.model.capabilities?.input ?? {}
       const modalities = ['text', ...(input.image ? ['image'] : []), ...(input.pdf ? ['pdf'] : [])]
       const name = entry.model.name || entry.model.id
+      // The provider rank tells the menu what a model needs before it can run: an account (0: configured, or a local
+      // provider that takes no key), a free tier (1), an API key still missing (2) or a free tier that has ended (3).
+      // Never claim a model is free when its provider is only listed: the account's own provider list is the source.
+      const rank = ranks.get(entry.provider.id) ?? 2
+      const credential = rank === 0 ? 'configured' : rank === 1 ? 'free' : rank === 2 ? 'requiresKey' : 'unavailable'
+      const credentialHint = credential === 'requiresKey'
+        ? 'Add an API key in Settings › Account, or choose a free model.'
+        : credential === 'unavailable'
+          ? 'This free tier has ended. Add an API key in Settings › Account.'
+          : credential === 'free' ? 'Free tier: no API key needed.' : null
       return {
         id: entry.id,
         model: entry.id,
@@ -199,6 +209,13 @@ export class ModelCatalog {
         provider: entry.provider.id,
         contextWindow: windowOf ? windowOf(entry) : entry.model.limit?.context ?? null,
         section: this.sectionOf(entry, { preferred, best }),
+        credential,
+        credentialHint,
+        // A model that cannot run yet is visible but plainly marked, with what to do about it.
+        ...(credential === 'requiresKey' || credential === 'unavailable'
+          ? { badge: { message: credential === 'requiresKey' ? 'API key needed' : 'Unavailable', variant: 'warning' },
+            tooltip: { content: credentialHint } }
+          : {}),
       }
     })
   }
