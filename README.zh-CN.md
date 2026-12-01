@@ -79,13 +79,13 @@
 需要 Apple 芯片的 Mac、[Node.js](https://nodejs.org) 22.19 或更新版本（`brew install node`），以及服务商的 API key（默认 [DeepSeek](https://platform.deepseek.com/api_keys)）。
 
 ```bash
-git clone https://github.com/oleyyu/OpenClaudeDesktop.git
-cd OpenClaudeDesktop/new-2.42304.0/harness && npm install
+git clone https://github.com/patil-shubham-dev/AgenticStudio.git
+cd AgenticStudio/new-2.42304.0/harness && npm install
 cd ../app && npm install
 npm run package
 ```
 
-打包好的应用在 `OpenClaudeDesktop/new-2.42304.0/releases/Agentic Studio-darwin-arm64/`，拖进「应用程序」即可。不打包直接试用：在 `app/` 里运行 `npm run build && npm start`。
+打包好的应用在 `AgenticStudio/new-2.42304.0/releases/Agentic Studio-darwin-arm64/`，拖进「应用程序」即可。不打包直接试用：在 `app/` 里运行 `npm run build && npm start`。
 
 > 打包需要 `reference/` 里的界面资源（字体、图标），不在本仓库中。国内网络可先运行 `npm config set registry https://registry.npmmirror.com` 加快 `npm install`。
 

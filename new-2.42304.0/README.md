@@ -74,13 +74,13 @@ This branch (`ui-next`) is the **new UI**, recreated from Claude Desktop 2.42304
 You need a Mac with Apple silicon, [Node.js](https://nodejs.org) 22.19 or newer (`brew install node`) and an API key for your provider ([DeepSeek](https://platform.deepseek.com/api_keys) is the default).
 
 ```bash
-git clone https://github.com/oleyyu/OpenClaudeDesktop.git
-cd OpenClaudeDesktop/harness && npm install
+git clone https://github.com/patil-shubham-dev/AgenticStudio.git
+cd AgenticStudio/new-2.42304.0/harness && npm install
 cd ../app && npm install
 npm run package
 ```
 
-The app lands in `OpenClaudeDesktop/releases/Agentic Studio-darwin-arm64/`; drag it into Applications. To try it without packaging, run `npm run build && npm start` in `app/`.
+The app lands in `AgenticStudio/new-2.42304.0/releases/Agentic Studio-darwin-arm64/`; drag it into Applications. To try it without packaging, run `npm run build && npm start` in `app/`.
 
 > Building needs the `reference/` assets (fonts, icons), which aren't in this repository. In mainland China, `npm config set registry https://registry.npmmirror.com` speeds up `npm install`.
 
