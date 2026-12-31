@@ -138,6 +138,8 @@ import { StatusStep, useTurnStatusRows } from "./source-transcript-rows.jsx";
 import { runningCandidate } from "./transcript-rows-model.mjs";
 import { SourceToolRun } from "./source-transcript-tool-rows.jsx";
 import { ThoughtProcessStep, ToolRow } from "./generated/transcript-rows/group-status.mjs";
+import { useChatThinkingSurface } from "./chat-thinking-surface.mjs";
+import { chatThinkingLabel, chatThoughtState } from "./chat-thinking-model.mjs";
 import { TranscriptToolScope } from "./transcript-tool-scope.mjs";
 const TOOL_SCOPE_DEFAULTS = Object.freeze({ showThinking: true, surface: null, pendingApprovalItemIds: null, renderImages: null, renderMarkdown: null, renderAttachedFiles: null, renderCard: null, liveOutputTask: null, openLiveOutput: null });
 import { pathChoices } from "./file-tool-model.mjs";
@@ -499,9 +501,14 @@ function SourceStep({
 
 // c96d752d0 UZ: the classic italic thought block (zZ) without turnStatusRows, with it the original HZ (generated
 // ThoughtProcessStep): the open "Thought process" up.Step with its copy action, "Thinking actions". Verbose opens it.
-function SourceReasoningRow({ item, text, stepDefaults, preceding = false }) {
+function SourceReasoningRow({ item, text, stepDefaults, preceding = false, isStreaming = false }) {
   const statusRows = useTurnStatusRows();
   const scope = useMemo(() => ({ ...TOOL_SCOPE_DEFAULTS, transcriptView: stepDefaults?.forcedOpen ? "verbose" : "normal" }), [stepDefaults?.forcedOpen]);
+  if (useChatThinkingSurface())
+    return <SourceStep item={item} label={chatThinkingLabel([item])} state={chatThoughtState(item, isStreaming)} className="source-reasoning source-reasoning-step source-chat-thought" {...stepDefaults}
+      actions={<SourceCopyQuote text={text} variant="action" />} actionsLabel={t("Thinking actions")}>
+      <div className="source-reasoning-step-text"><bdi>{text}</bdi></div>
+    </SourceStep>;
   if (statusRows)
     return <div className="source-message source-reasoning source-reasoning-step" data-transcript-item-id={item.id}>
       <TranscriptToolScope.Provider value={scope}><ThoughtProcessStep text={text} expansionKey={`${stepDefaults?.sessionKey ?? ""}:${item.id}:thinking`} /></TranscriptToolScope.Provider>
@@ -818,7 +825,8 @@ function SourceOfficialToolMessage(props) {
 }
 
 export function SourceMessage({ isInterrupting = false, item, agentContext = null, agentNested = false, inToolGroup = false, turnStart = false, isStreaming = false, sessionKey = null, cwd = null, onOpenFileRef = null, onOpenChanges = null, transcriptView = "normal", pendingApprovalItemIds = NO_PENDING_APPROVALS, turnStartedAtMs = null, reasoningPlacement = "standalone", userActions = null, officialChecked = false, liveTail = false }) {
-  if (isHiddenTranscriptItem(item, transcriptView)) return null;
+  const chatSurface = useChatThinkingSurface();
+  if (isHiddenTranscriptItem(item, chatSurface && item.type === "reasoning" && transcriptView === "normal" ? "thinking" : transcriptView)) return null;
   if (!inToolGroup && !officialChecked && officialToolItem(item))
     return <SourceOfficialToolMessage isInterrupting={isInterrupting} item={item} agentContext={agentContext} agentNested={agentNested} turnStart={turnStart} isStreaming={isStreaming}
       sessionKey={sessionKey} cwd={cwd} onOpenFileRef={onOpenFileRef} onOpenChanges={onOpenChanges} transcriptView={transcriptView} pendingApprovalItemIds={pendingApprovalItemIds}
@@ -863,11 +871,11 @@ export function SourceMessage({ isInterrupting = false, item, agentContext = nul
   if (item.type === "reasoning") {
     // Plain text without the Markdown markers (a Codex summary's '**Title**' line), shown and copied alike.
     const text = plainReasoningText(reasoningText(item));
-    if (!text.trim() || !showsThinking(transcriptView)) return null;
+    if (!text.trim() || (!showsThinking(transcriptView) && !chatSurface)) return null;
     // Thinking before tools is H2, an open "Thought process" step; any other
     // thought is the classic U2 block (scroll-messages-current.js:44475-44545).
     // Both are plain text: no Markdown and no reveal pacing.
-    return <SourceReasoningRow item={item} text={text} stepDefaults={stepDefaults} preceding={reasoningPlacement === "preceding-tools"} />;
+    return <SourceReasoningRow item={item} text={text} stepDefaults={stepDefaults} preceding={reasoningPlacement === "preceding-tools"} isStreaming={isStreaming} />;
   }
   if (item.type === "fileChange" || fileAction(item)) {
     // QO under a standalone row, inside the row root after its body (RN approval-current.js:17302);

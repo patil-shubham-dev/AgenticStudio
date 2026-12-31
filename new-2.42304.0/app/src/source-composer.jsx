@@ -896,7 +896,7 @@ export function SourceComposer({
           <ComposerButton icon="X" label={t("Dismiss error")} tooltip={{ content: "Dismiss error" }} onClick={() => setComposerNotice(null)} />
         </div>
       )}
-      {showPet && <SourcePet />}
+      {showPet && <SourcePet listeningLoop />}
       {/* composer-shell: the Code card's root is uM's div `Bo("epitaxy-prompt", ye)` (ye = Hc in the presets layout) with
           data-bash-mode, around the shell (whose own root is data-cds ChatComposer); sc-composer, data-busy / data-disabled /
           data-drag-over stay as host hooks, and the host's drop / paste handling stays on it (the shell gets no onFileDrop).
