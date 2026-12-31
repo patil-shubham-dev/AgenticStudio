@@ -80,12 +80,12 @@ You need a Mac with Apple silicon, [Node.js](https://nodejs.org) 22.19 or newer 
 
 ```bash
 git clone https://github.com/patil-shubham-dev/AgenticStudio.git
-cd AgenticStudio/new-2.42304.0/harness && npm install
-cd ../app && npm install
+cd AgenticStudio/runtime/harness && npm install
+cd ../../apps/desktop && npm install
 npm run package
 ```
 
-The app lands in `AgenticStudio/new-2.42304.0/releases/Agentic Studio-darwin-arm64/`; drag it into Applications. To try it without packaging, run `npm run build && npm start` in `app/`.
+The app lands in `AgenticStudio/releases/Agentic Studio-darwin-arm64/`; drag it into Applications. To try it without packaging, run `npm run build && npm start` in `apps/desktop/`.
 
 > Building needs the `reference/` assets (fonts, icons), which aren't in this repository. In mainland China, `npm config set registry https://registry.npmmirror.com` speeds up `npm install`.
 
@@ -99,7 +99,9 @@ On first launch, pick a core and connect a model (an official API key, or any en
 
 ## For contributors
 
-`app/` is the Electron + React app (official components in `app/src/generated/`, one generator per area in `app/scripts/extract-*.mjs`); `harness/` connects the cores.
+`apps/desktop/` is the Electron + React app (official components in `apps/desktop/src/generated/`, one generator per area in `apps/desktop/scripts/extract-*.mjs`); `runtime/harness/` connects the cores.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [documentation index](docs/README.md) for the project structure, development workflow, animation lifecycle, and release process.
 
 ## License
 

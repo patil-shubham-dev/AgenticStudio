@@ -1,0 +1,17 @@
+{
+  "name": "agentic-studio",
+  "private": true,
+  "version": "0.2.188",
+  "workspaces": [
+    "apps/desktop",
+    "runtime/harness",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm --prefix apps/desktop run dev",
+    "build": "npm --prefix apps/desktop run build",
+    "test": "npm --prefix apps/desktop test",
+    "package:win": "npm --prefix apps/desktop run package:win",
+    "smoke:desktop": "npm --prefix apps/desktop run smoke:desktop"
+  }
+}

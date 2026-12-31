@@ -5,3 +5,23 @@ releases/
 OpenClaude Desktop-win32-x64/
 *.chunk.*
 quota-check.json
+
+# Agentic Studio generated and local-only files.
+reference/
+readable/
+analysis/
+tools/node_modules/
+__pycache__/
+apps/desktop/node_modules/
+apps/desktop/dist/
+apps/desktop/public/assets/
+apps/desktop/public/ui-provenance.json
+apps/desktop/build/
+runtime/harness/node_modules/
+vendor/
+archive/legacy/
+work/
+output/
+.claude/
+*.pdb
+*.map
