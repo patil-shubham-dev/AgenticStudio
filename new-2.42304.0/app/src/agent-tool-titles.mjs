@@ -83,6 +83,7 @@ const TITLES = {
   preview_stop: (args) => ({ verbs: [t("Stopping preview"), t("Stopped preview"), t("Couldn’t stop preview")], meta: str(args.name) || null }),
   preview_list: () => ({ verbs: [t("Listing previews"), t("Listed previews")], meta: null }),
   preview_logs: (args) => ({ verbs: [t("Reading server logs"), t("Read server logs"), t("Couldn’t read server logs")], meta: str(args.name) || null }),
+  preview_takeover: (args) => ({ verbs: [t("Waiting for your browser input"), t("Browser control returned"), t("Browser takeover ended")], meta: str(args.reason) || null }),
   navigate: (args) => ({ verbs: [t("Opening page"), t("Opened page"), t("Couldn’t open page")], meta: host(args.url) }),
   screenshot: () => ({ verbs: [t("Capturing page"), t("Captured page"), t("Couldn’t capture page")], meta: null }),
   read_page: () => ({ verbs: [t("Reading page"), t("Read page"), t("Couldn’t read page")], meta: null }),

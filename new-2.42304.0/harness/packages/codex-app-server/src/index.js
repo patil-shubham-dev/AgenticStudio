@@ -107,6 +107,7 @@ import { REVIEW_FIELD, reviewRequest } from './review.js'
 import { executeCommand, listedCommands } from './commands.js'
 import { appToolsServer, boundedReady, installAppTools, shareAppTools } from './app-tools.js'
 import { TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
+import { detectInteractionMode, interactionInstruction, interactionSelection, isBlockedInteractionTool } from './interaction-mode.js'
 
 export const name = 'codex-app-server'
 export const inject = ['codeDesktopStartup', 'agents', 'llm', 'sessionPersistence', 'sessions', 'permissionPresets']
@@ -258,6 +259,10 @@ export function apply(ctx, config) {
       // params.codeDesktop.tools: the session's turned-off tools (tool-gate.js), and its installed gate.
       this.tools = { current: null }
       this.toolGate = null
+      this.interactionMode = null
+      this.interactionPreviousTools = null
+      this.interactionPrompt = null
+      this.interactionActive = false
       this.agent = handle.agent
       this.id = handle.agent.session.id
       this.cwd = cwd
@@ -338,6 +343,7 @@ export function apply(ctx, config) {
         // The turn that claimed the review prompt ends the review even when the prompt never reached the log (stopped or
         // blocked at its start): nothing else would leave the read-only review mode.
         if (this.review && (ended?.id === this.review.turnId || ended?.review || event.data.turn === this.review.dshTurn)) void endReview(this)
+        this.clearInteractionMode()
       }
       // A child this thread just made: its label names it in thread/list.
       if (event.type === 'subagent/catalog') rememberLabel(event.data?.childId, this.projector.childLabel(event.data?.childId))
@@ -400,6 +406,33 @@ export function apply(ctx, config) {
       const next = toolSelectionOf(params)
       if (next === undefined) return
       this.tools.current = next
+      this.toolGate?.apply()
+    }
+
+    /** Narrow generic execution tools for one explicit browser/computer turn. */
+    setInteractionMode(input) {
+      this.clearInteractionMode()
+      const mode = detectInteractionMode(input)
+      if (!mode) return null
+      this.interactionMode = mode
+      this.interactionPreviousTools = this.tools.current
+      this.interactionActive = true
+      this.tools.current = interactionSelection(this.tools.current, mode)
+      this.toolGate?.apply()
+      try {
+        this.interactionPrompt = this.agentCtx?.systemPrompt?.section?.({ name: 'agentic-studio:interaction-routing', order: Number.MAX_SAFE_INTEGER, text: interactionInstruction(mode) }) ?? null
+      } catch (error) { logger.warn(`interaction routing prompt ${this.id}: ${errorChain(error)}`) }
+      return mode
+    }
+
+    clearInteractionMode() {
+      if (!this.interactionActive) return
+      try { this.interactionPrompt?.() } catch {}
+      this.interactionPrompt = null
+      this.tools.current = this.interactionPreviousTools
+      this.interactionPreviousTools = null
+      this.interactionMode = null
+      this.interactionActive = false
       this.toolGate?.apply()
     }
 
@@ -931,6 +964,8 @@ export function apply(ctx, config) {
     // A tool the session turned off (tool-gate.js): the session's own agent never sees it, and a
     // sub-agent's call is refused here on its root thread's selection.
     const owner = thread ?? rootThreadFor(exec.agent, threads, headerOf)
+    if (owner?.interactionMode && isBlockedInteractionTool(exec.name, owner.interactionMode))
+      return Promise.resolve({ kind: 'deny', reason: `This is a ${owner.interactionMode} task. Use Agentic Studio's native ${owner.interactionMode === 'browser' ? 'Preview browser' : 'Windows Computer Use'} tools instead of ${exec.name}.` })
     if (owner && isToolDenied(exec.name, owner.tools?.current)) return Promise.resolve({ kind: 'deny', reason: 'This tool is turned off for this session in OpenClaude Desktop.' })
     // Windows: a file tool's UNC path is refused before the tool resolves it (no card: even a read would authenticate
     // to that host, approval.js remotePathArgument).
@@ -2200,6 +2235,7 @@ export function apply(ctx, config) {
         await applyPermissions(thread, params)
         await applyRoute(thread, params)
         applyCustomization(thread.custom, params)
+        thread.setInteractionMode(params.input)
         const message = await inputMessage(params.input, thread)
         if (schema) thread.applyStructured(schema, message.id)
         thread.agent.followup(message)

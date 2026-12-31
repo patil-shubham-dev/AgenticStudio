@@ -61,6 +61,10 @@ const previewHost = require("./r3b-preview-host.mjs");
 // R4e-preview (preview-15): the 2.42304.0 check that a point from the agent's screenshot still fits the page (C4i);
 // R4f-preview-coords (F2): the point in the screenshot's pixels, checked against its frame and mapped (S4i, b4i).
 const { createPreviewCoordinateGuard, imageSize } = require("./r4e-preview-coordinates.mjs");
+const { previewAgentCursorScript } = require("./preview-agent-cursor.cjs");
+const { classifyBrowserAction } = require("./browser-action-policy.cjs");
+const { classifyTakeoverSnapshot, takeoverSnapshotScript } = require("./browser-takeover-detector.cjs");
+const { redactSensitiveText, redactUrl } = require("./browser-content-safety.cjs");
 
 // Cookies and local storage of previewed pages (2.2553.1 legacy preview "Keep cookies"): by default an in-memory session
 // for this app run (EPHEMERAL_PARTITION); with Servers & settings › Keep cookies, the on-disk one, kept across restarts.
@@ -69,6 +73,9 @@ const PARTITION = "persist:preview";
 const EPHEMERAL_PARTITION = "code-desktop-preview";
 const CONSOLE_LIMIT = 500;
 const NETWORK_LIMIT = 300;
+const ACTION_RECEIPT_LIMIT = 100;
+// Keep in sync with AGENT_ACTIVITY_VISIBLE_MS in src/preview-model.mjs.
+const AGENT_ACTIVITY_LINGER_MS = 3600;
 const LOG_LIMIT = 1000;
 const READY_TIMEOUT_MS = 180000;
 const EARLY_EXIT_MS = 3000;
@@ -82,6 +89,30 @@ const RECLAIMED_NOTE = "Preview view was reclaimed while hidden, so its earlier 
 // eslint-disable-next-line no-control-regex
 const stripAnsi = (text) => String(text).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A preview command that never answers must fail with a clear error instead of holding the
+// agent's tool call (the "stuck on one page doing nothing" failure) until the user stops it.
+function withPageTimeout(promise, ms, message) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(message));
+    }, ms);
+    timer.unref?.();
+    Promise.resolve(promise).then(
+      (value) => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); },
+      (error) => { if (settled) return; settled = true; clearTimeout(timer); reject(error); },
+    );
+  });
+}
+const ISOLATED_TIMEOUT_MS = 20000;
+const CDP_TIMEOUT_MS = 30000;
+const liveAgentActivity = (entry, now = Date.now()) => {
+  const activity = entry?.agentActivity;
+  return !!activity && (activity.active === true || (Number.isFinite(activity.at) && now - activity.at < AGENT_ACTIVITY_LINGER_MS));
+};
+const tokenKind = (value) => String(value || "action").replace(/[^a-z0-9_-]/gi, "").slice(0, 24) || "action";
 const push = (list, entry, limit) => { list.push(entry); if (list.length > limit) list.splice(0, list.length - limit); };
 // A file the preview downloaded from the web carries macOS's quarantine flag (Gatekeeper checks it before it opens),
 // as a browser's download would; one the file already has is kept.
@@ -144,6 +175,7 @@ function portAnswers(port, host, timeout = 600, netApi = net) {
 function createPreviewService({ electron, getSession, spawnEnv = async () => ({ ...process.env }), broadcast = () => {}, logger = console, home = process.env.HOME || os.homedir() || "", hostWindow = null, reapHiddenMs = REAP_HIDDEN_MS,
   keepCookies = () => false, setKeepCookies = () => {}, getStorageMode = () => undefined, setStorageMode = () => {}, isCoworkSession = () => false, getStoredPartitions = () => [], setStoredPartitions = () => {},
   frameDir = null, getAllowedOrigins = () => [], setAllowedOrigins = () => {},
+  getDeveloperOrigins = () => [], setDeveloperOrigins = () => {},
   // R3b-preview seams (tests pass stand-ins; no real port, process or lsof): the sockets the port policy and readiness
   // use, how a command starts, the native process calls (hostProcessInfo: lsof / ps), GrowthBook 2711562102, the
   // policy's retry delay.
@@ -178,6 +210,8 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
   const keeping = () => storageMode() !== "none";
   const storageFor = entry => previewStoragePartition({ mode: storageMode(), sessionId: entry.id, cwd: entry.cwd, cowork: isCoworkSession(entry.id) });
   const storedPartitions = new Set((getStoredPartitions() ?? []).filter(name => /^persist:preview-session-[a-f0-9]{64}$/.test(name)));
+  // Developer Mode grants are session-scoped (stored on each session's tab group, never persisted globally).
+  // Legacy persisted values are ignored on purpose: an old approval must not silently authorize a new session.
   // Original hri/Iei startup policy: Until quit clears prior Code session jars;
   // the Cowork/shared jar is explicitly preserved.
   const storageReady = selectedStorageMode === 'none' ? Promise.all([...storedPartitions].map(async name => {
@@ -261,7 +295,7 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
     const active = previews.get(sessionId);
     if (active && !createTab) return active;
     let entry;
-    const group = active?.group ?? { tabs: new Map(), subscribers: new Set(), approvedHosts: new Set(), declinedHosts: new Set(), asking: new Set(), approvedServers: new Set(), recentFiles: [] };
+    const group = active?.group ?? { tabs: new Map(), subscribers: new Set(), approvedHosts: new Set(), declinedHosts: new Set(), asking: new Set(), approvedServers: new Set(), recentFiles: [], developerOrigins: new Set() };
     const known = getSession(sessionId);
     if (!known?.cwd) throw new Error("Unknown session.");
     entry = {
@@ -280,8 +314,29 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       approvedServers: new Set(),
       // The page's latest download: { file, state: "saving"|"completed"|"failed"|"cancelled", reason?, at }.
       download: null,
+      // Visible feedback for agent-driven Preview input. The page hosts the cursor because its native
+      // WebContentsView is painted above the React pane.
+      agentActivity: null,
+      agentActivityTimer: null,
+      // Bumped on every new action so a slow completion can't overwrite a newer one.
+      agentActivitySeq: 0,
+      // A user can temporarily own this tab for login, MFA, CAPTCHA or another
+      // consequential step. Agent input is rejected until the user returns it.
+      takeover: null,
+      takeoverWaiters: new Set(),
+      actionReceipts: [],
+      // Automatic takeover detection metadata (kind/reason/confidence/signals only; never page secrets).
+      lastDetection: null,
+      // Pending execution-time approvals for consequential browser actions, keyed by one-time token.
+      pendingApprovals: new Map(),
+      // Last known agent pointer position in the page's CSS pixels.
+      cursor: null,
+      lastScreenshotId: null,
+      // Set after a takeover returns control (or expires/cancels): the agent must take a fresh
+      // observation before sending another mutating browser action.
+      needsObservation: false,
     };
-    for (const key of ['subscribers', 'approvedHosts', 'declinedHosts', 'asking', 'approvedServers', 'recentFiles'])
+    for (const key of ['subscribers', 'approvedHosts', 'declinedHosts', 'asking', 'approvedServers', 'recentFiles', 'developerOrigins'])
       Object.defineProperty(entry, key, { get: () => group[key], set: value => { group[key] = value; }, enumerable: true, configurable: true });
     group.tabs.set(entry.tabId, entry);
     if (!active) previews.set(sessionId, entry);
@@ -292,6 +347,122 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
   const alive = (entry) => {
     const contents = entry?.view?.webContents;
     return !!contents && typeof contents.isDestroyed === "function" && !contents.isDestroyed();
+  };
+  // Isolated-world execution is also needed by page lifecycle listeners. Keep
+  // this helper at service scope so navigation-time cursor reinjection cannot
+  // depend on the per-session agent tool closure.
+  const isolatedInEntry = (entry, code, gesture = false) => {
+    if (!alive(entry)) return Promise.resolve(null);
+    const run = entry.view.webContents.executeJavaScriptInIsolatedWorld(scripts.WORLD_ID, [{ code }], gesture);
+    return withPageTimeout(run, ISOLATED_TIMEOUT_MS, "The preview page didn’t respond within 20 s. It may be busy or blocked by a page script; wait a moment and try again.");
+  };
+  // Visible feedback for agent-driven Preview input, shared by the native preview tools
+  // (forSession below) and the chrome-devtools CDP proxy (devtools.activity): the page hosts
+  // the cursor because its native WebContentsView is painted above the React pane, while the
+  // entry's agentActivity drives the React HUD, tab and pane glow.
+  const setEntryAgentActivity = async (entry, activity) => {
+    entry.agentActivitySeq = (entry.agentActivitySeq || 0) + 1;
+    clearTimeout(entry.agentActivityTimer);
+    entry.agentActivityTimer = null;
+    const now = Date.now();
+    entry.agentActivity = {
+      ...activity,
+      active: activity?.active === true,
+      pulse: activity?.pulse === true,
+      failed: activity?.failed === true,
+      kind: tokenKind(activity?.kind),
+      activeSince: now,
+      at: now,
+    };
+    if (Number.isFinite(activity?.x) && Number.isFinite(activity?.y)) entry.cursor = { x: activity.x, y: activity.y };
+    notify(entry, true);
+    if (!alive(entry)) return;
+    try { await isolatedInEntry(entry, previewAgentCursorScript(entry.agentActivity)); } catch { /* navigation can tear down the page */ }
+  };
+  const updateEntryAgentActivity = async (entry, patch = {}) => {
+    if (!entry.agentActivity || entry.agentActivity.active !== true) return;
+    const next = { ...entry.agentActivity, ...patch, at: Date.now() };
+    next.kind = tokenKind(next.kind);
+    entry.agentActivity = next;
+    if (Number.isFinite(patch.x) && Number.isFinite(patch.y)) entry.cursor = { x: patch.x, y: patch.y };
+    notify(entry, true);
+    if (!alive(entry)) return;
+    try { await isolatedInEntry(entry, previewAgentCursorScript(entry.agentActivity)); } catch { /* navigation can tear down the page */ }
+  };
+  const finishEntryAgentActivity = async (entry, extra = {}) => {
+    if (!entry.agentActivity) return;
+    const seq = entry.agentActivitySeq;
+    // Guarantee at least one visible animation frame for quick actions.
+    const remaining = Math.max(0, 350 - (Date.now() - (entry.agentActivity.activeSince || Date.now())));
+    if (remaining) await sleep(remaining);
+    // A newer action started while this one held the frame: let that one keep the state.
+    if (entry.agentActivitySeq !== seq || !entry.agentActivity) return;
+    entry.agentActivity = { ...entry.agentActivity, ...extra, active: false, pulse: false, at: Date.now() };
+    notify(entry, true);
+    if (alive(entry)) {
+      try { await isolatedInEntry(entry, previewAgentCursorScript(entry.agentActivity)); } catch { /* navigation can tear down the page */ }
+    }
+    // The rendered cursor and completion HUD are short-lived. Clear the stored
+    // activity too, so a later user navigation cannot resurrect a stale cursor.
+    clearTimeout(entry.agentActivityTimer);
+    entry.agentActivityTimer = null;
+    if (entry.group?.tabs?.get(entry.tabId) !== entry) return;
+    entry.agentActivityTimer = setTimeout(() => {
+      entry.agentActivityTimer = null;
+      if (!entry.agentActivity || entry.agentActivity.active === true) return;
+      entry.agentActivity = null;
+      notify(entry, true);
+    }, AGENT_ACTIVITY_LINGER_MS);
+    entry.agentActivityTimer.unref?.();
+  };
+  const originOfUrl = (value) => { try { return new URL(String(value || "")).origin; } catch { return ""; } };
+  // Automatic login / MFA / CAPTCHA / consent / permission takeover detection. Reads only structural
+  // metadata in the isolated world, stores only kind/reason/confidence/signals (never page secrets),
+  // and fails closed into a waiting_user takeover when the agent is driving the tab.
+  const detectTakeoverFor = async (entry) => {
+    if (!alive(entry) || !entry.agentDriven) return null;
+    try {
+      const snapshot = await isolatedInEntry(entry, takeoverSnapshotScript());
+      if (!snapshot || typeof snapshot !== "object" || snapshot.error) return null;
+      const currentUrl = (() => { try { return entry.view.webContents.getURL?.() || entry.url || ""; } catch { return entry.url || ""; } })();
+      const effective = { ...snapshot, url: typeof snapshot.url === "string" && snapshot.url ? snapshot.url : currentUrl };
+      const result = classifyTakeoverSnapshot(effective);
+      const pageUrl = effective.url;
+      const safeUrl = redactUrl(pageUrl);
+      const detection = {
+        needed: result.needed,
+        kind: result.kind || null,
+        reason: result.reason || "",
+        confidence: result.confidence || 0,
+        signals: Array.isArray(result.signals) ? [...result.signals].slice(0, 12) : [],
+        url: safeUrl,
+        at: Date.now(),
+      };
+      entry.lastDetection = detection;
+      if (result.needed && !entry.takeover) {
+        const now = Date.now();
+        entry.takeover = {
+          id: crypto.randomUUID(),
+          status: 'waiting_user',
+          automatic: true,
+          kind: result.kind || 'takeover',
+          reason: result.reason || 'The browser needs your input.',
+          pendingAction: 'Continue after the user handles the page prompt',
+          origin: originOfUrl(pageUrl),
+          url: safeUrl,
+          createdAt: now,
+          expiresAt: now + 15 * 60 * 1000,
+          confidence: detection.confidence,
+          signals: detection.signals,
+        };
+        notify(entry, true);
+      } else if (detection.needed || detection.kind) {
+        notify(entry, true);
+      }
+      return detection;
+    } catch {
+      return null;
+    }
   };
   // The pane showing the page right now (2.2553.1 claimantId): hidden, covered or gone, it holds nothing.
   const holder = (entry) => {
@@ -414,7 +585,7 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
     for (const tab of plan.closing) {
       stopSelection(tab, true);
       rememberClosedTab(tab);
-      tab.group.tabs.delete(tab.tabId);clearTimeout(tab.notifyTimer);clearTimeout(tab.reapTimer);
+      tab.group.tabs.delete(tab.tabId);clearTimeout(tab.notifyTimer);clearTimeout(tab.reapTimer);clearTimeout(tab.agentActivityTimer);
       if (alive(tab)) { try { tab.parent?.contentView.removeChildView(tab.view); tab.view.webContents.close(); } catch {} }
       tab.view = null;tab.host = null;
     }
@@ -534,7 +705,23 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       return { action: "deny" };
     });
     contents.on("did-start-loading", mine(() => { stopSelection(entry);entry.loading = true; entry.error = null; notify(entry); }));
-    contents.on("did-stop-loading", mine(() => { entry.loading = false; notify(entry); }));
+    contents.on("did-stop-loading", mine(() => {
+      entry.loading = false;
+      notify(entry);
+      // Navigation replaces the document and removes the in-page cursor. If a
+      // recent action caused navigation, put the indicator back into the new document.
+      if (liveAgentActivity(entry)) {
+        setImmediate(() => {
+          if (!alive(entry) || !liveAgentActivity(entry)) return;
+          isolatedInEntry(entry, previewAgentCursorScript(entry.agentActivity)).catch(() => {});
+        });
+      }
+      if (entry.agentDriven) setImmediate(() => { detectTakeoverFor(entry).catch(() => {}); });
+    }));
+    contents.on("dom-ready", mine(() => {
+      if (!liveAgentActivity(entry)) return;
+      isolatedInEntry(entry, previewAgentCursorScript(entry.agentActivity)).catch(() => {});
+    }));
     contents.on("did-navigate", mine((_event, url) => { entry.url = url; entry.title = contents.getTitle(); notify(entry); }));
     contents.on("did-navigate-in-page", mine((_event, url, isMainFrame) => { if (isMainFrame) { stopSelection(entry);entry.url = url; notify(entry); } }));
     contents.on("page-favicon-updated", mine((_event, urls) => { entry.faviconUrl = (urls || []).find(url => /^https?:/i.test(url)) ?? null; notify(entry); }));
@@ -644,7 +831,8 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
     if (!alive(entry)) return Promise.reject(new Error("Nothing is open in the preview."));
     attachDebugger(entry);
     if (!entry.view.webContents.debugger.isAttached()) return Promise.reject(new Error("The page can’t be inspected while its developer tools hold it. Close them and try again."));
-    return entry.view.webContents.debugger.sendCommand(method, params);
+    const run = entry.view.webContents.debugger.sendCommand(method, params);
+    return withPageTimeout(run, CDP_TIMEOUT_MS, `'${method}' got no answer within ${Math.round(CDP_TIMEOUT_MS / 1000)} s. The preview page may be busy or unresponsive; take a screenshot or read_page to check it, or reload the page.`);
   }
   function stopSelection(entry, dispose = false) {
     const picker = entry.picker;
@@ -875,7 +1063,10 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       activeTabId: entry.tabId,
       canReopenTab: !!closedTabs.get(entry.id)?.urls.length && [...entry.group.tabs.values()].filter(tab => !tab.placeholder).length < 9,
       lastTabClosed: entry.group.lastTabClosed === true,
-      tabs: [...entry.group.tabs.values()].filter(tab => !tab.placeholder).map(tab => ({ id: tab.tabId, url: tab.url, title: tab.title, loading: tab.loading, faviconUrl: tab.faviconUrl })),
+      tabs: [...entry.group.tabs.values()].filter(tab => !tab.placeholder).map(tab => ({
+        id: tab.tabId, url: tab.url, title: tab.title, loading: tab.loading, faviconUrl: tab.faviconUrl,
+        agentActivity: liveAgentActivity(tab) ? { action: tab.agentActivity.action, kind: tab.agentActivity.kind, active: tab.agentActivity.active === true, failed: tab.agentActivity.failed === true, at: tab.agentActivity.at } : null,
+      })),
       cwd: entry.cwd,
       url: entry.url,
       title: entry.title,
@@ -900,6 +1091,11 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       // The page's latest download (the saved file's path stays here: "preview-download-reveal" shows it in Finder).
       recentFiles: entry.recentFiles.map((file) => ({ path: file, name: path.relative(entry.cwd, file) || path.basename(file), url: require("node:url").pathToFileURL(file).href })),
       download: entry.download ? { file: entry.download.file, state: entry.download.state, reason: entry.download.reason ?? null, at: entry.download.at, canReveal: !!entry.download.path } : null,
+      agentActivity: liveAgentActivity(entry) ? { ...entry.agentActivity } : null,
+      takeover: entry.takeover ? { ...entry.takeover } : null,
+      lastDetection: entry.lastDetection ? { ...entry.lastDetection } : null,
+      actionReceipts: entry.actionReceipts.slice(-20).map((receipt) => ({ ...receipt })),
+      developerModeOrigin: (() => { try { const origin = new URL(entry.view?.webContents?.getURL?.() || entry.url).origin; return entry.developerOrigins?.has(origin) ? origin : null; } catch { return null; } })(),
       placeholder: nativeTheme.shouldUseDarkColors ? PLACEHOLDER.dark : PLACEHOLDER.light,
     };
   }
@@ -1492,14 +1688,63 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       item.approvedServers.add(fingerprint);
     };
     const agent = { ensureSite, approveServer };
+    // The user currently owns the page. Returned/cancelled/expired takeovers instead require a
+    // fresh observation (needsObservation) before any mutating action; reads stay available so
+    // the agent can complete that observation.
+    const BLOCKED_TAKEOVER_STATES = new Set(['waiting_user', 'user_control']);
     // The tools work with no pane showing the page; a page the reaper closed reopens first (2.2553.1 YX → xX).
-    const requirePage = async () => {
+    const underUserControl = (item) => item.takeover && BLOCKED_TAKEOVER_STATES.has(item.takeover.status);
+    const userControlError = (item) => new Error(`The browser is under user control (${item.takeover.status}). Wait for the user to return control before sending another browser action.`);
+    const requirePage = async ({ observe = false } = {}) => {
       const item = entry();
       await revive(item);
+      if (underUserControl(item)) throw userControlError(item);
       if (!alive(item) || !item.url || item.url === "about:blank") throw new Error("Nothing is open in the preview. Start a server with preview_start or open a page with navigate first.");
       await ensureSite(item.view.webContents.getURL());
       armReap(item, true);
-      return drive(item);
+      const driven = drive(item);
+      if (!observe && driven.needsObservation) {
+        throw new Error('The page changed after browser takeover. Observe it again with read_page or screenshot before sending another browser action.');
+      }
+      // Automatic login / MFA / CAPTCHA / consent / permission detection runs before every
+      // action, not only after navigation settles. A detected takeover always blocks input.
+      if (alive(driven) && driven.agentDriven) {
+        try { await detectTakeoverFor(driven); } catch { /* detection must never crash an action */ }
+      }
+      if (underUserControl(driven)) throw userControlError(driven);
+      return driven;
+    };
+    const markObserved = (item) => { if (item) item.needsObservation = false; return item; };
+    // One-time, execution-time approval tokens bound to the exact action + target. Older callers
+    // may still pass approved:true, which remains accepted for compatibility with existing tests.
+    const APPROVAL_TTL_MS = 2 * 60 * 1000;
+    const fingerprintOf = (params = {}) => JSON.stringify([
+      params.kind || 'click',
+      params.ref ?? null, params.selector ?? null,
+      Number.isFinite(params.x) ? params.x : null, Number.isFinite(params.y) ? params.y : null,
+      params.doubleClick === true, params.submit === true ? true : null,
+      typeof params.textHash === 'string' ? params.textHash : null,
+    ]);
+    const issueApproval = (item, { kind, risk, fingerprint, description = '' }) => {
+      const now = Date.now();
+      for (const [key, value] of item.pendingApprovals) if (!value || value.expiresAt <= now) item.pendingApprovals.delete(key);
+      while (item.pendingApprovals.size >= 32) item.pendingApprovals.delete(item.pendingApprovals.keys().next().value);
+      const token = crypto.randomUUID();
+      item.pendingApprovals.set(token, { kind, risk: risk?.code || null, fingerprint, description: String(description).slice(0, 240), expiresAt: now + APPROVAL_TTL_MS });
+      return token;
+    };
+    const approvalGranted = (item, { approved = false, approvalToken = null } = {}, fingerprint) => {
+      if (approvalToken) {
+        const record = item.pendingApprovals.get(approvalToken);
+        if (!record || record.expiresAt <= Date.now() || record.fingerprint !== fingerprint) return false;
+        item.pendingApprovals.delete(approvalToken);
+        return true;
+      }
+      return approved === true;
+    };
+    const requiresApprovalResult = (item, { kind, risk, fingerprint, label, url }) => {
+      const approvalToken = issueApproval(item, { kind, risk, fingerprint, description: label });
+      return { requiresApproval: true, risk, approvalToken, clicked: null, url };
     };
     // After a click or key press: a navigation it started settles (bounded), and an outside site it was kept from is named.
     const settle = async (item, since) => {
@@ -1512,18 +1757,77 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       const download = item.download && item.download.at >= since ? item.download : null;
       // A JavaScript dialog the page opened meanwhile, which never showed (the Page.javascriptDialogOpening handler).
       const dialog = item.dialog && item.dialog.at >= since ? item.dialog : null;
-      return { url: alive(item) ? item.view.webContents.getURL() : item.url, ...(blocked ? { blocked: { host: blocked.host, declined: blocked.declined === true || item.declinedHosts.has(blocked.host) } } : {}),
+      if (alive(item) && item.agentDriven) { try { await detectTakeoverFor(item); } catch { /* detection never blocks the action result */ } }
+      const safeUrl = redactUrl(alive(item) ? item.view.webContents.getURL() : item.url);
+      return { url: safeUrl, ...(blocked ? { blocked: { host: blocked.host, declined: blocked.declined === true || item.declinedHosts.has(blocked.host) } } : {}),
         ...(dialog ? { dialog: { type: dialog.type, message: dialog.message, returned: dialog.returned } } : {}),
         ...(download ? { download: { file: download.file, state: download.state, ...(download.reason === "not-shown" ? { note: "The preview isn’t on screen, so the download was cancelled. Ask the user to show the Preview pane." } : download.state === "saving" ? { note: "The user chooses where to save it in the Save dialog." } : {}) } } : {}) };
     };
-    const isolated = (item, code, gesture = false) => item.view.webContents.executeJavaScriptInIsolatedWorld(scripts.WORLD_ID, [{ code }], gesture);
+    const isolated = (item, code, gesture = false) => isolatedInEntry(item, code, gesture);
+    const setAgentActivity = (item, activity) => setEntryAgentActivity(item, activity);
+    const finishAgentActivity = (item, extra = {}) => finishEntryAgentActivity(item, extra);
+    const recordAction = (item, receipt) => {
+      const rawUrl = receipt.afterUrl ?? receipt.url ?? (item.view?.webContents?.getURL?.() || item.url || "");
+      const safe = {
+        id: crypto.randomUUID(),
+        at: Date.now(),
+        ...receipt,
+        target: receipt.target != null ? redactSensitiveText(String(receipt.target)) : null,
+        reason: receipt.reason != null ? redactSensitiveText(String(receipt.reason)) : undefined,
+        url: redactUrl(rawUrl),
+        beforeUrl: receipt.beforeUrl != null ? redactUrl(receipt.beforeUrl) : undefined,
+        afterUrl: receipt.afterUrl != null ? redactUrl(receipt.afterUrl) : undefined,
+        screenshotId: item.lastScreenshotId || undefined,
+        schemaVersion: 1,
+      };
+      item.actionReceipts.push(safe);
+      if (item.actionReceipts.length > ACTION_RECEIPT_LIMIT) item.actionReceipts.splice(0, item.actionReceipts.length - ACTION_RECEIPT_LIMIT);
+      notify(item);
+      return safe;
+    };
     const reveal = () => broadcast({ kind: "preview-reveal", sessionId });
+    const currentOrigin = (item) => { try { return new URL(item.view.webContents.getURL()).origin; } catch { return ""; } };
+    const takeover = async ({ reason = 'The browser needs your input.', pendingAction = 'browser action', timeoutMs = 15 * 60 * 1000 } = {}) => {
+      const item = entry();
+      await revive(item);
+      if (!alive(item) || !item.url || item.url === 'about:blank') throw new Error('Nothing is open in the preview. Open a page before requesting user takeover.');
+      drive(item);
+      if (!item.takeover) {
+        const now = Date.now();
+        const currentUrl = item.view.webContents.getURL();
+        item.takeover = { id: crypto.randomUUID(), status: 'waiting_user', reason: redactSensitiveText(String(reason).slice(0, 240)), pendingAction: redactSensitiveText(String(pendingAction).slice(0, 120)), origin: originOfUrl(currentUrl), url: redactUrl(currentUrl), createdAt: now, expiresAt: now + Math.max(30_000, Math.min(60 * 60 * 1000, Number(timeoutMs) || 15 * 60 * 1000)) };
+        notify(item, true);
+        reveal();
+      }
+      return new Promise((resolve) => {
+        const waiter = { resolve, timer: setTimeout(() => {
+          if (!item.takeover) return;
+          item.takeover = { ...item.takeover, status: 'expired', completedAt: Date.now() };
+          item.needsObservation = true;
+          notify(item, true);
+          item.takeoverWaiters.delete(waiter);
+          resolve({ resumed: false, status: 'expired' });
+          setTimeout(() => { if (item.takeover?.status === 'expired') { item.takeover = null; notify(item, true); } }, 1000).unref?.();
+        }, Math.max(30_000, Math.min(60 * 60 * 1000, Number(timeoutMs) || 15 * 60 * 1000))) };
+        item.takeoverWaiters.add(waiter);
+      });
+    };
     return {
       sessionId,
       cwd: session.cwd,
       launchInfo: () => launchInfo(entry().cwd),
       snapshot: () => snapshot(entry()),
       reveal,
+      takeover,
+      developerOrigin: (origin) => entry().developerOrigins.has(String(origin || "")),
+      grantDeveloperOrigin: (origin) => {
+        const value = String(origin || "");
+        if (!/^https?:\/\//i.test(value)) throw new Error("Developer Mode requires an http(s) origin.");
+        const item = entry();
+        item.developerOrigins.add(value);
+        notify(item, true);
+        return value;
+      },
       async start({ name, url } = {}) {
         drive();
         if (url && !name) { reveal(); return { page: await navigate(sessionId, url, { agent }), server: null, reused: false }; }
@@ -1546,78 +1850,169 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       async navigate(url) {
         const item = entry();
         if (url === "back" || url === "forward") {
-          await requirePage();
+          await requirePage({ observe: true });
           history(sessionId, url);
           await sleep(400);
-          return { url: item.view.webContents.getURL(), title: item.view.webContents.getTitle() };
+          markObserved(item);
+          if (alive(item)) await detectTakeoverFor(item).catch(() => {});
+          return { url: redactUrl(item.view.webContents.getURL()), title: redactSensitiveText(item.view.webContents.getTitle()) };
         }
         const target = launch.parseUserUrl(url, item.cwd, home);
         if (!target) throw new Error("Give a URL to open.");
         drive(item);
         reveal();
-        return navigate(sessionId, target, { agent });
+        const result = await navigate(sessionId, target, { agent });
+        const active = entry();
+        markObserved(active);
+        if (alive(active) && active.agentDriven) await detectTakeoverFor(active).catch(() => {});
+        return result?.url ? { ...result, url: redactUrl(result.url), title: result.title ? redactSensitiveText(result.title) : result.title } : result;
       },
       async screenshot({ quality = 80 } = {}) {
-        const item = await requirePage();
+        const item = await requirePage({ observe: true });
         const bytes = await capture(sessionId, { format: "jpeg", quality: Math.max(30, Math.min(95, Math.round(quality))) });
         // c4i: the frame (the image's own pixels, 2× the page's CSS pixels on a Retina display) and the tab's geometry,
         // which the agent's points from this screenshot belong to (R4f: S4i / b4i map them back).
         const shot = coordinates.remember(item, imageSize(bytes));
-        return { data: bytes.toString("base64"), mimeType: "image/jpeg", ...(shot.screenshotWidth > 0 && shot.screenshotHeight > 0 ? { width: shot.screenshotWidth, height: shot.screenshotHeight } : {}) };
+        item.lastScreenshotId = crypto.randomUUID();
+        markObserved(item);
+        return { data: bytes.toString("base64"), mimeType: "image/jpeg", screenshotId: item.lastScreenshotId, ...(shot.screenshotWidth > 0 && shot.screenshotHeight > 0 ? { width: shot.screenshotWidth, height: shot.screenshotHeight } : {}) };
       },
       async readPage({ filter = "all", maxChars = 50000 } = {}) {
-        const item = await requirePage();
-        return isolated(item, scripts.readPageScript({ filter, maxChars }));
+        const item = await requirePage({ observe: true });
+        const result = await isolated(item, scripts.readPageScript({ filter, maxChars }));
+        markObserved(item);
+        if (!result || typeof result !== "object") return result;
+        return { ...result, title: redactSensitiveText(result.title ?? ""), url: redactUrl(result.url ?? ""), text: redactSensitiveText(result.text ?? "") };
       },
       async pageText({ maxChars = 50000 } = {}) {
-        const item = await requirePage();
-        return isolated(item, scripts.pageTextScript({ maxChars }));
+        const item = await requirePage({ observe: true });
+        const result = await isolated(item, scripts.pageTextScript({ maxChars }));
+        markObserved(item);
+        if (!result || typeof result !== "object") return result;
+        return { ...result, title: redactSensitiveText(result.title ?? ""), url: redactUrl(result.url ?? ""), text: redactSensitiveText(result.text ?? "") };
       },
-      async click({ ref = null, selector = null, x = null, y = null, doubleClick = false } = {}) {
+      async click({ ref = null, selector = null, x = null, y = null, doubleClick = false, approved = false, approvalToken = null } = {}) {
         const item = await requirePage();
         // preview-15 (C4i): a point from a screenshot taken before the page's zoom or size changed is refused; R4f (S4i,
         // b4i): one outside the screenshot's frame is refused, and the rest go to the page in its CSS pixels.
         const at = !ref && !selector && Number.isFinite(x) && Number.isFinite(y) ? await coordinates.point(item, "click", x, y) : { x, y };
         const since = Date.now();
         const count = doubleClick ? 2 : 1;
+        const beforeUrl = item.view.webContents.getURL();
+        const fingerprint = fingerprintOf({ kind: "click", ref, selector, x: at.x, y: at.y, doubleClick });
         if (onScreen(item)) {
           let point = { x: at.x, y: at.y, label: "" };
           if (ref || selector) {
             point = await isolated(item, scripts.locateScript({ ref, selector }));
             if (point?.error) throw new Error(point.error);
           } else if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("Name an element (ref or selector) or a point (x, y).");
-          await cdp(item, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y, button: "none" });
-          for (let i = 1; i <= count; i++) {
-            await cdp(item, "Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: i });
-            await cdp(item, "Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: i });
+          else { try { const meta = await isolated(item, scripts.pointMetaScript({ x: at.x, y: at.y })); if (meta && !meta.error) point = { ...point, ...meta, x: at.x, y: at.y }; } catch { /* classification below still uses ref/selector/url */ } }
+          const risk = classifyBrowserAction(point.label || selector || ref, { ...point, url: beforeUrl });
+          if (risk && !approvalGranted(item, { approved, approvalToken }, fingerprint)) {
+            return requiresApprovalResult(item, { kind: "click", risk, fingerprint, label: point.label || selector || ref || `(${x}, ${y})`, url: redactUrl(beforeUrl) });
           }
-          return { clicked: point.label || (ref || selector || `(${x}, ${y})`), ...(await settle(item, since)) };
+          const startedAt = Date.now();
+          await setAgentActivity(item, { action: doubleClick ? "Double-click" : "Click", kind: "click", x: point.x, y: point.y, active: true, pulse: true });
+          try {
+            await cdp(item, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y, button: "none" });
+            for (let i = 1; i <= count; i++) {
+              await cdp(item, "Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: i });
+              await cdp(item, "Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: i });
+            }
+            const current = item.view.webContents.getURL();
+            const result = { clicked: point.label || (ref || selector || `(${x}, ${y})`), ...(await settle(item, since)) };
+            recordAction(item, { kind: "click", target: result.clicked, status: "completed", startedAt, durationMs: Date.now() - startedAt, risk: risk?.code || null, beforeUrl, afterUrl: result.url || current });
+            return result;
+          } catch (error) { item.agentActivity = { ...item.agentActivity, failed: true }; throw error; }
+          finally { await finishAgentActivity(item); }
         }
         if (!ref && !selector && (!Number.isFinite(x) || !Number.isFinite(y))) throw new Error("Name an element (ref or selector) or a point (x, y).");
-        const result = await isolated(item, scripts.domClickScript({ ref, selector, x: at.x, y: at.y, clickCount: count }), true);
-        if (result?.error) throw new Error(result.error);
-        return { clicked: ref || selector || `(${x}, ${y})`, ...(await settle(item, since)) };
+        let meta = null;
+        try {
+          if (ref || selector) meta = await isolated(item, scripts.locateScript({ ref, selector }));
+          else meta = await isolated(item, scripts.pointMetaScript({ x: at.x, y: at.y }));
+        } catch { meta = null; }
+        if (meta?.error) meta = null;
+        const risk = classifyBrowserAction(meta?.label || selector || ref || `(${x}, ${y})`, { ...(meta || {}), url: beforeUrl });
+        if (risk && !approvalGranted(item, { approved, approvalToken }, fingerprint)) {
+          return requiresApprovalResult(item, { kind: "click", risk, fingerprint, label: meta?.label || selector || ref || `(${x}, ${y})`, url: redactUrl(beforeUrl) });
+        }
+        const startedAt = Date.now();
+        await setAgentActivity(item, { action: doubleClick ? "Double-click" : "Click", kind: "click", x: at.x, y: at.y, active: true, pulse: true });
+        try {
+          const result = await isolated(item, scripts.domClickScript({ ref, selector, x: at.x, y: at.y, clickCount: count }), true);
+          if (result?.error) throw new Error(result.error);
+          const clickResult = { clicked: meta?.label || ref || selector || `(${x}, ${y})`, synthetic: true, ...(await settle(item, since)) };
+          recordAction(item, { kind: "click", target: clickResult.clicked, status: "completed", startedAt, durationMs: Date.now() - startedAt, risk: risk?.code || null, beforeUrl, afterUrl: clickResult.url, synthetic: true });
+          return clickResult;
+        } catch (error) { item.agentActivity = { ...item.agentActivity, failed: true }; throw error; }
+        finally { await finishAgentActivity(item); }
       },
-      async type({ text, ref = null, selector = null, clear = false, submit = false } = {}) {
+      async type({ text, ref = null, selector = null, clear = false, submit = false, approved = false, approvalToken = null } = {}) {
         const item = await requirePage();
         if (typeof text !== "string") throw new Error("Give the text to type.");
+        const beforeUrl = item.view.webContents.getURL();
+        let cursor = null;
         if (ref || selector) {
           const located = await isolated(item, scripts.locateScript({ ref, selector, focus: true }));
           if (located?.error) throw new Error(located.error);
+          cursor = located;
         }
-        if (clear) await isolated(item, "document.execCommand('selectAll'); document.execCommand('delete'); true", true);
-        if (text) await cdp(item, "Input.insertText", { text });
-        if (submit) await this.press({ keys: "Enter" });
-        return { typed: text.length };
+        let active = null;
+        try { active = await isolated(item, scripts.activeFieldScript()); } catch { active = null; }
+        if (active?.sensitive || cursor?.sensitive) {
+          return { requiresTakeover: true, sensitive: true, typed: 0, reason: "This field is sensitive. Use preview_takeover and let the user enter it." };
+        }
+        const textHash = crypto.createHash("sha256").update(String(text)).digest("hex");
+        const fingerprint = fingerprintOf({ kind: "type", ref, selector, x: cursor?.x, y: cursor?.y, textHash, submit });
+        if (submit) {
+          const risk = classifyBrowserAction({ label: active?.label || cursor?.label || selector || ref || "focused field", ...(active || {}), ...(cursor || {}) }, { ...(active || {}), formSubmission: true, url: beforeUrl });
+          if (risk && !approvalGranted(item, { approved, approvalToken }, fingerprint)) {
+            return requiresApprovalResult(item, { kind: "type", risk, fingerprint, label: active?.label || cursor?.label || selector || ref || "the focused field", url: redactUrl(beforeUrl) });
+          }
+        }
+        const startedAt = Date.now();
+        await setAgentActivity(item, { action: "Type", kind: "type", x: cursor?.x, y: cursor?.y, active: true, pulse: false });
+        try {
+          if (clear) await isolated(item, "document.execCommand('selectAll'); document.execCommand('delete'); true", true);
+          if (text) await cdp(item, "Input.insertText", { text });
+          if (submit) await this.press({ keys: "Enter", approved: true });
+          const typedResult = { typed: text.length };
+          recordAction(item, { kind: "type", target: cursor?.label || selector || ref || active?.label || "focused field", status: "completed", startedAt, durationMs: Date.now() - startedAt, risk: submit ? "submit" : null, beforeUrl, afterUrl: item.view.webContents.getURL() });
+          return typedResult;
+        } catch (error) { item.agentActivity = { ...item.agentActivity, failed: true }; throw error; }
+        finally { await finishAgentActivity(item); }
       },
-      async press({ keys } = {}) {
+      async press({ keys, approved = false, approvalToken = null } = {}) {
         const item = await requirePage();
         const since = Date.now();
+        const beforeUrl = item.view.webContents.getURL();
         const list = (Array.isArray(keys) ? keys : String(keys || "").split(/\s+/)).filter(Boolean);
         if (!list.length) throw new Error("Name the keys to press, e.g. \"Enter\" or \"cmd+a\".");
-        for (const combo of list.slice(0, 50)) {
+        const parsed = list.slice(0, 50).map((combo) => {
           const key = scripts.parseKeyCombo(combo);
           if (!key) throw new Error(`Unknown key: ${combo}`);
+          return key;
+        });
+        const pressesEnter = parsed.some((key) => key.key === "Enter");
+        const activates = parsed.some((key) => key.key === "Enter" || key.key === " ");
+        let active = null;
+        if (activates) {
+          try { active = await isolated(item, scripts.activeFieldScript()); } catch { active = null; }
+          if (active?.sensitive) {
+            return { requiresTakeover: true, sensitive: true, pressed: [], reason: "This field is sensitive. Use preview_takeover and let the user handle it." };
+          }
+          const fingerprint = fingerprintOf({ kind: "press", textHash: crypto.createHash("sha256").update(list.join(" ")).digest("hex"), submit: true });
+          const target = active ? { label: active.label || active.name || active.id || active.role || active.tag || "focused control", ...active } : { label: "focused control" };
+          const risk = classifyBrowserAction(target, { ...(active || {}), ...(pressesEnter ? { formSubmission: true } : {}), url: beforeUrl });
+          if (risk && !approvalGranted(item, { approved, approvalToken }, fingerprint)) {
+            return { ...requiresApprovalResult(item, { kind: "press", risk, fingerprint, label: target.label, url: redactUrl(beforeUrl) }), pressed: [] };
+          }
+        }
+        const startedAt = Date.now();
+        await setAgentActivity(item, { action: "Press keys", kind: "press", active: true, pulse: false });
+        let synthetic = false;
+        try { for (const key of parsed) {
           if (onScreen(item)) {
             const base = { key: key.key, code: key.code, windowsVirtualKeyCode: key.keyCode, nativeVirtualKeyCode: key.keyCode, modifiers: key.modifiers };
             const token = Symbol('preview-agent-key'), pending = item.group.inputBegins ??= new Map();
@@ -1627,12 +2022,18 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
               await cdp(item, "Input.dispatchKeyEvent", { type: "keyUp", ...base });
             } finally { item.group.syntheticInputUntil = endSyntheticInput(pending, token, item.group.syntheticInputUntil); }
           } else if (key.text && key.text.length === 1 && key.key !== "Enter" && key.text !== "\r") {
+            synthetic = true;
             await cdp(item, "Input.insertText", { text: key.text });
           } else {
+            synthetic = true;
             await isolated(item, scripts.domKeyScript({ key: key.key, modifiers: key.mods }), true);
           }
         }
-        return { pressed: list, ...(await settle(item, since)) };
+        const result = { pressed: list, ...(synthetic ? { synthetic: true } : {}), ...(await settle(item, since)) };
+        recordAction(item, { kind: "press", target: list.join(" "), status: "completed", startedAt, durationMs: Date.now() - startedAt, risk: pressesEnter ? "enter" : null, beforeUrl, afterUrl: result.url, ...(synthetic ? { synthetic: true } : {}) });
+        return result;
+        } catch (error) { item.agentActivity = { ...item.agentActivity, failed: true }; throw error; }
+        finally { await finishAgentActivity(item); }
       },
       // scroll / hover / find (agent-tools/preview.mjs): an element into view or a box by wheel ticks; the pointer
       // over an element (native input on screen, its pointer events otherwise); elements by role, name or text.
@@ -1640,9 +2041,13 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
         const item = await requirePage();
         if (!ref && !selector && direction === null) throw new Error("Name an element (ref or selector) to scroll into view, or a direction to scroll.");
         const at = !ref && !selector && Number.isFinite(x) && Number.isFinite(y) ? await coordinates.point(item, "scroll", x, y) : { x, y };
-        const result = await isolated(item, scripts.scrollScript({ ref, selector, x: at.x, y: at.y, direction, amount }));
-        if (result?.error) throw new Error(result.error);
-        return result;
+        await setAgentActivity(item, { action: "Scroll", kind: "scroll", x: at.x, y: at.y, active: true, pulse: false });
+        try {
+          const result = await isolated(item, scripts.scrollScript({ ref, selector, x: at.x, y: at.y, direction, amount }));
+          if (result?.error) throw new Error(result.error);
+          return { ...result, synthetic: true };
+        } catch (error) { item.agentActivity = { ...item.agentActivity, failed: true }; throw error; }
+        finally { await finishAgentActivity(item); }
       },
       async hover({ ref = null, selector = null, x = null, y = null } = {}) {
         const item = await requirePage();
@@ -1654,38 +2059,116 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
             point = await isolated(item, scripts.locateScript({ ref, selector }));
             if (point?.error) throw new Error(point.error);
           }
-          await cdp(item, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y, button: "none" });
-          await sleep(100);
-          return { hovered: point.label || ref || selector || `(${x}, ${y})` };
+          await setAgentActivity(item, { action: "Point", kind: "hover", x: point.x, y: point.y, active: true, pulse: false });
+          try {
+            await cdp(item, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y, button: "none" });
+            await sleep(100);
+            return { hovered: point.label || ref || selector || `(${x}, ${y})` };
+          } catch (error) { item.agentActivity = { ...item.agentActivity, failed: true }; throw error; }
+          finally { await finishAgentActivity(item); }
         }
         const result = await isolated(item, scripts.domHoverScript({ ref, selector, x: at.x, y: at.y }), true);
         if (result?.error) throw new Error(result.error);
-        return { hovered: result.hovered || ref || selector || `(${x}, ${y})` };
+        return { hovered: result.hovered || ref || selector || `(${x}, ${y})`, synthetic: true };
+      },
+      async mouseMove({ ref = null, selector = null, x = null, y = null } = {}) {
+        return this.hover({ ref, selector, x, y });
+      },
+      async wheel({ x = null, y = null, deltaX = 0, deltaY = 0 } = {}) {
+        const item = await requirePage();
+        if (!onScreen(item)) {
+          await isolated(item, `window.scrollBy(${Number(deltaX) || 0}, ${Number(deltaY) || 0}); true`);
+          return { synthetic: true, scrolled: true, deltaX: Number(deltaX) || 0, deltaY: Number(deltaY) || 0 };
+        }
+        const at = Number.isFinite(x) && Number.isFinite(y) ? await coordinates.point(item, "wheel", x, y) : { x: 0, y: 0 };
+        await setAgentActivity(item, { action: "Scroll wheel", kind: "wheel", x: at.x, y: at.y, active: true, pulse: false });
+        try { await cdp(item, "Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: Number(deltaX) || 0, deltaY: Number(deltaY) || 0 }); return { scrolled: true, deltaX: Number(deltaX) || 0, deltaY: Number(deltaY) || 0 }; }
+        catch (error) { item.agentActivity = { ...item.agentActivity, failed: true }; throw error; }
+        finally { await finishAgentActivity(item); }
+      },
+      async drag({ fromX, fromY, toX, toY, steps = 8 } = {}) {
+        const item = await requirePage();
+        if (!onScreen(item)) throw new Error("Drag requires the Preview page to be visible.");
+        const start = await coordinates.point(item, "drag-start", fromX, fromY), end = await coordinates.point(item, "drag-end", toX, toY);
+        const count = Math.max(2, Math.min(40, Number(steps) || 8));
+        await setAgentActivity(item, { action: "Drag", kind: "drag", x: start.x, y: start.y, active: true, pulse: false });
+        let cursorPoint = start;
+        try {
+          await cdp(item, "Input.dispatchMouseEvent", { type: "mouseMoved", x: start.x, y: start.y, button: "none" });
+          await cdp(item, "Input.dispatchMouseEvent", { type: "mousePressed", x: start.x, y: start.y, button: "left", clickCount: 1 });
+          for (let index = 1; index <= count; index++) {
+            cursorPoint = { x: start.x + (end.x - start.x) * index / count, y: start.y + (end.y - start.y) * index / count };
+            await cdp(item, "Input.dispatchMouseEvent", { type: "mouseMoved", x: cursorPoint.x, y: cursorPoint.y, button: "left", buttons: 1 });
+            try { await isolated(item, previewAgentCursorScript({ ...item.agentActivity, active: true, pulse: false, x: cursorPoint.x, y: cursorPoint.y })); } catch { /* navigation can tear down the page */ }
+          }
+          await cdp(item, "Input.dispatchMouseEvent", { type: "mouseReleased", x: end.x, y: end.y, button: "left", clickCount: 1 });
+          return { dragged: true, from: { x: start.x, y: start.y }, to: { x: end.x, y: end.y }, ...(await settle(item, Date.now())) };
+        } catch (error) { item.agentActivity = { ...item.agentActivity, failed: true }; throw error; }
+        finally { await finishAgentActivity(item, { x: cursorPoint.x, y: cursorPoint.y }); }
       },
       async find({ query, limit = 20 } = {}) {
-        const item = await requirePage();
+        const item = await requirePage({ observe: true });
         if (typeof query !== "string" || !query.trim()) throw new Error("Give the text to look for.");
         const result = await isolated(item, scripts.findScript({ query, limit }));
+        markObserved(item);
         if (result?.error) throw new Error(result.error);
-        return { ...result, url: item.view.webContents.getURL() };
+        const matches = Array.isArray(result.matches) ? result.matches.map((line) => redactSensitiveText(String(line))) : result.matches;
+        return { ...result, matches, url: redactUrl(item.view.webContents.getURL()) };
       },
       async inspect({ ref = null, selector = null, properties = [] } = {}) {
-        const item = await requirePage();
+        const item = await requirePage({ observe: true });
         const result = await isolated(item, scripts.inspectScript({ ref, selector, properties }));
         if (result?.error) throw new Error(result.error);
-        return result;
+        markObserved(item);
+        const attributes = result.attributes && typeof result.attributes === "object"
+          ? Object.fromEntries(Object.entries(result.attributes).map(([name, value]) => [name, name === "href" ? redactUrl(String(value)) : redactSensitiveText(String(value))]))
+          : result.attributes;
+        return { ...result, ...(attributes ? { attributes } : {}), ...(typeof result.text === "string" ? { text: redactSensitiveText(result.text) } : {}) };
       },
-      async fill({ ref = null, selector = null, value = "" } = {}) {
+      async fill({ ref = null, selector = null, value = "", approved = false, approvalToken = null } = {}) {
         const item = await requirePage();
-        const result = await isolated(item, scripts.fillScript({ ref, selector, value: String(value) }), true);
-        if (result?.error) throw new Error(result.error);
-        return result;
+        const beforeUrl = item.view.webContents.getURL();
+        let cursor = null;
+        if (ref || selector) {
+          cursor = await isolated(item, scripts.locateScript({ ref, selector }));
+          if (cursor?.error) throw new Error(cursor.error);
+        }
+        const fillTarget = { ...(cursor || {}), label: cursor?.label || selector || ref || "form field" };
+        // Choosing an option in a <select> (or toggling a checkbox/radio) is classified with the chosen value,
+        // so "Delete account" / "Send invite" options cannot bypass approval through preview_fill.
+        const selectLike = cursor?.tag === "select" || ["checkbox", "radio"].includes(String(cursor?.type || "").toLowerCase());
+        const risk = classifyBrowserAction(selectLike ? `${fillTarget.label} ${String(value)}` : fillTarget, { ...fillTarget, ...(selectLike ? { formText: `${fillTarget.formText || ""} ${String(value)}` } : {}), url: beforeUrl });
+        const fingerprint = fingerprintOf({ kind: "fill", ref, selector, x: cursor?.x, y: cursor?.y, textHash: crypto.createHash("sha256").update(String(value)).digest("hex") });
+        if (risk && !approvalGranted(item, { approved, approvalToken }, fingerprint)) {
+          return { ...requiresApprovalResult(item, { kind: "fill", risk, fingerprint, label: cursor?.label || selector || ref || "form field", url: redactUrl(beforeUrl) }), filled: null };
+        }
+        const startedAt = Date.now();
+        await setAgentActivity(item, { action: "Fill field", kind: "fill", x: cursor?.x, y: cursor?.y, active: true, pulse: true });
+        try {
+          const result = await isolated(item, scripts.fillScript({ ref, selector, value: String(value) }), true);
+          if (result?.error && result.sensitive) {
+            return { requiresTakeover: true, sensitive: true, filled: null, reason: result.error };
+          }
+          if (result?.error) throw new Error(result.error);
+          recordAction(item, { kind: "fill", target: cursor?.label || selector || ref || result.filled || "form field", status: "completed", startedAt, durationMs: Date.now() - startedAt, risk: risk?.code || null, sensitive: result.sensitive === true, synthetic: true, beforeUrl, afterUrl: item.view.webContents.getURL() });
+          return { ...result, ...(result.sensitive ? {} : { value: result.value }), synthetic: true };
+        } catch (error) { item.agentActivity = { ...item.agentActivity, failed: true }; throw error; }
+        finally { await finishAgentActivity(item); }
       },
       /** preview_eval: an expression in the page's own context (debugging; promises are awaited, the value returned as JSON). */
-      async evaluate({ expression } = {}) {
+      async evaluate({ expression, origin: claimedOrigin } = {}) {
         const item = await requirePage();
         if (typeof expression !== "string" || !expression.trim()) throw new Error("Give the JavaScript expression to run.");
         if (expression.length > 20000) throw new Error("The expression is too long (20,000 characters at most).");
+        const currentOrigin = originOfUrl(item.view.webContents.getURL());
+        if (!/^https?:\/\//i.test(currentOrigin)) throw new Error("Developer Mode requires an http(s) preview page.");
+        if (typeof claimedOrigin === "string" && claimedOrigin && claimedOrigin !== currentOrigin) {
+          throw new Error("The preview page origin changed after Developer Mode approval. Approve again for the current origin.");
+        }
+        if (!item.developerOrigins?.has(currentOrigin)) {
+          throw new Error("Developer Mode is not approved for this origin in this session. Approve it again before running JavaScript.");
+        }
+        const startedAt = Date.now();
         const reply = await cdp(item, "Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true, timeout: 10000, replMode: true });
         if (reply?.exceptionDetails) {
           const details = reply.exceptionDetails;
@@ -1696,6 +2179,7 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
         if (remote.type === "undefined") text = "undefined";
         else if (Object.hasOwn(remote, "value")) { try { text = JSON.stringify(remote.value, null, 2); } catch { text = String(remote.value); } }
         else text = remote.description ?? remote.type ?? "";
+        text = redactSensitiveText(text);
         return { text: text.length > 20000 ? `${text.slice(0, 20000)}\n… (truncated)` : text, type: remote.subtype || remote.type };
       },
       /** null: the page was reaped while hidden, so its earlier output is gone (RECLAIMED_NOTE). */
@@ -1707,14 +2191,18 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
         if (pattern) { const needle = String(pattern).toLowerCase(); list = list.filter((line) => line.text.toLowerCase().includes(needle)); }
         list = list.slice(-Math.max(1, Math.min(CONSOLE_LIMIT, lines)));
         if (clear) item.console.length = 0;
-        return list;
+        return list.map((line) => ({ ...line, text: redactSensitiveText(line.text), url: redactUrl(line.url || "") }));
       },
       networkRequests({ filter = "all", limit = 50, urlPattern = "" } = {}) {
         const item = entry();
         if (item.reclaimed && !alive(item)) return null;
         let list = item.network.filter((request) => filter !== "failed" || request.failed || (request.status ?? 0) >= 400);
         if (urlPattern) { const needle = String(urlPattern).toLowerCase(); list = list.filter((request) => request.url.toLowerCase().includes(needle)); }
-        return list.slice(-Math.max(1, Math.min(NETWORK_LIMIT, limit)));
+        return list.slice(-Math.max(1, Math.min(NETWORK_LIMIT, limit))).map((request) => ({
+          ...request,
+          url: redactUrl(request.url),
+          failed: request.failed ? redactSensitiveText(request.failed) : request.failed,
+        }));
       },
       async resize({ preset, width, height, colorScheme } = {}) {
         const custom = preset === undefined && Number.isFinite(width) && Number.isFinite(height) ? "custom" : preset;
@@ -1783,6 +2271,7 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       stopSelection(entry, true);
       clearTimeout(entry.notifyTimer);
       clearTimeout(entry.reapTimer);
+      clearTimeout(entry.agentActivityTimer);
       if (alive(entry)) { try { entry.view.webContents.close(); } catch { /* gone */ } }
     }
     previews.clear();closedTabs.clear();
@@ -1792,6 +2281,40 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
     launchWatchers.clear();
     if (parking && !parking.isDestroyed()) parking.destroy();
     parking = null;
+  }
+  function takeoverAction(sessionId, mode) {
+    const entry = preview(sessionId);
+    if (!entry.takeover) return snapshot(entry);
+    if (mode === 'claim' && entry.takeover.status === 'waiting_user') {
+      entry.takeover = { ...entry.takeover, status: 'user_control', claimedAt: Date.now() };
+      notify(entry, true);
+      if (alive(entry) && holder(entry)) entry.view.webContents.focus();
+      return snapshot(entry);
+    }
+    if (mode === 'cancel') {
+      entry.takeover = { ...entry.takeover, status: 'cancelled', completedAt: Date.now() };
+      entry.needsObservation = true;
+    } else if (mode === 'return' && (entry.takeover.status === 'user_control' || entry.takeover.status === 'waiting_user')) {
+      entry.takeover = { ...entry.takeover, status: 'resuming', completedAt: Date.now() };
+      entry.needsObservation = true;
+    } else return snapshot(entry);
+    const result = { resumed: entry.takeover.status === 'resuming', status: entry.takeover.status };
+    for (const waiter of [...entry.takeoverWaiters]) {
+      clearTimeout(waiter.timer);
+      entry.takeoverWaiters.delete(waiter);
+      try { waiter.resolve(result); } catch { /* a disconnected caller already settled */ }
+    }
+    notify(entry, true);
+    setTimeout(() => { if (entry.takeover?.status === 'resuming' || entry.takeover?.status === 'cancelled') { entry.takeover = null; notify(entry, true); } }, 1000).unref?.();
+    return snapshot(entry);
+  }
+  function revokeDeveloperOrigin(origin) {
+    const value = String(origin || "");
+    const notified = new Set();
+    for (const entry of allPreviews()) {
+      if (entry.developerOrigins?.delete(value) && !notified.has(entry.group)) { notified.add(entry.group); notify(entry, true); }
+    }
+    return true;
   }
   /** The renderer's desktop:call actions (validated here; `sender` is the calling webContents). */
   async function call(sender, action, p = {}) {
@@ -1811,6 +2334,10 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       case "preview-detach": return detach(sender, p);
       case "preview-occlude": return occlude(sender, p);
       case "preview-focus": return focusPage(sender, p);
+      case "preview-takeover-claim": return takeoverAction(id, 'claim');
+      case "preview-takeover-return": return takeoverAction(id, 'return');
+      case "preview-takeover-cancel": return takeoverAction(id, 'cancel');
+      case "preview-developer-origin-revoke": return revokeDeveloperOrigin(p.origin);
       case "preview-navigate": subscribe(preview(id), sender); return userNavigate(id, p.url);
       case "preview-link-open": subscribe(preview(id), sender); return openTranscriptLink(id, p.url);
       case "preview-address-navigate": subscribe(preview(id), sender); return addressNavigate(id, p.text);
@@ -1984,6 +2511,42 @@ function createPreviewService({ electron, getSession, spawnEnv = async () => ({ 
       const host = outsideHost(allowed.url);
       if (host && !siteAllowed(entry, host, allowed.url)) throw new Error(`${host} isn’t allowed in this preview tab yet. Open it with the preview’s navigate tool first (it asks the user), then debug it here.`);
       return allowed.url;
+    },
+    // Visible activity for chrome-devtools commands: the CDP proxy reports input/navigation
+    // actions so the user sees the same cursor, edge glow and HUD as the native preview tools.
+    activity(key, event = {}) {
+      const entry = devtoolsEntry(key);
+      if (event.phase === "start") {
+        return setEntryAgentActivity(entry, {
+          action: event.action || "Working in Preview",
+          kind: event.kind || "action",
+          x: Number.isFinite(event.x) ? event.x : null,
+          y: Number.isFinite(event.y) ? event.y : null,
+          active: true,
+          pulse: event.pulse === true,
+        });
+      }
+      if (event.phase === "move") {
+        return updateEntryAgentActivity(entry, {
+          action: event.action || "Drag",
+          kind: event.kind || "drag",
+          ...(Number.isFinite(event.x) ? { x: event.x } : {}),
+          ...(Number.isFinite(event.y) ? { y: event.y } : {}),
+        });
+      }
+      if (event.phase === "end") {
+        if (!entry.agentActivity || entry.agentActivity.active !== true) return null;
+        return finishEntryAgentActivity(entry, {
+          ...(Number.isFinite(event.x) ? { x: event.x } : {}),
+          ...(Number.isFinite(event.y) ? { y: event.y } : {}),
+        });
+      }
+      if (event.phase === "fail") {
+        if (!entry.agentActivity) return null;
+        entry.agentActivity = { ...entry.agentActivity, failed: true };
+        return finishEntryAgentActivity(entry);
+      }
+      return null;
     },
     activate(key) { const entry = devtoolsEntry(key); activateTab(entry.id, entry.tabId); },
     async close(key) { const entry = devtoolsEntry(key); await closeTab(entry.id, entry.tabId, { decision: "keep" }); },

@@ -3,6 +3,10 @@
 // Modeled on the 2.2553.1 preview tools (preview_start / preview_stop / preview_list / preview_logs, and the browser
 // tools navigate / read_page / get_page_text / read_console_messages / read_network_requests / resize_window).
 import { LAUNCH_EXAMPLE, LAUNCH_HELP } from "../preview-launch.mjs";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { pageSafetyNotice } = require("../browser-content-safety.cjs");
 
 export const group = "preview";
 
@@ -115,6 +119,21 @@ export const tools = [
     },
   },
   {
+    name: "preview_takeover",
+    title: "Wait for user input",
+    description: "Pause browser automation and give the user control of the visible Preview tab. Use for login, MFA, CAPTCHA, consent, native pickers, or consequential actions. The tool waits until the user explicitly returns control; never ask the user to paste passwords or one-time codes into the chat.",
+    inputSchema: object({
+      reason: { type: "string", description: "Why the user must act in the browser." },
+      pending_action: { type: "string", description: "The safe, non-sensitive action to continue after takeover." },
+      timeout_ms: { type: "integer", minimum: 30000, maximum: 3600000, description: "Maximum wait time (default 15 minutes)." },
+    }),
+    async handler({ reason = "The browser needs your input.", pending_action: pendingAction = "browser action", timeout_ms: timeoutMs }, ctx) {
+      const result = await preview(ctx).takeover({ reason, pendingAction, timeoutMs });
+      if (result?.resumed) return "The user returned control of the browser. Take a fresh screenshot or read_page before continuing; previous refs and coordinates are stale.";
+      return { content: [{ type: "text", text: `Browser takeover ended with status: ${result?.status ?? "cancelled"}. Do not continue browser input.` }], isError: true };
+    },
+  },
+  {
     name: "navigate",
     title: "Open page",
     description: "Open an address in the preview (http(s); localhost needs no confirmation, other sites ask the user once per session, and a site the user declined stays closed to you in this session, including through links and redirects). \"back\" and \"forward\" go through the history.",
@@ -151,7 +170,8 @@ export const tools = [
     annotations: { readOnlyHint: true },
     async handler({ filter = "all", max_chars: maxChars = 50000 }, ctx) {
       const page = await preview(ctx).readPage({ filter, maxChars });
-      return `${page.title ? `Page: ${page.title}\n` : ""}URL: ${page.url}\n${page.text || "(no readable content)"}${page.truncated ? "\n… (truncated; use filter \"interactive\" or a larger max_chars)" : ""}`;
+      const text = page.text || "(no readable content)";
+      return `${page.title ? `Page: ${page.title}\n` : ""}URL: ${page.url}\n${text}${page.truncated ? "\n… (truncated; use filter \"interactive\" or a larger max_chars)" : ""}${pageSafetyNotice(text)}`;
     },
   },
   {
@@ -162,22 +182,85 @@ export const tools = [
     annotations: { readOnlyHint: true },
     async handler({ max_chars: maxChars = 50000 }, ctx) {
       const page = await preview(ctx).pageText({ maxChars });
-      return `${page.title ? `Page: ${page.title}\n` : ""}URL: ${page.url}\n\n${page.text || "(no text)"}${page.truncated ? "\n… (truncated)" : ""}`;
+      const text = page.text || "(no text)";
+      return `${page.title ? `Page: ${page.title}\n` : ""}URL: ${page.url}\n\n${text}${page.truncated ? "\n… (truncated)" : ""}${pageSafetyNotice(text)}`;
+    },
+  },
+  {
+    name: "preview_verify",
+    title: "Verify browser result",
+    description: "Verify the current preview after an action using the URL, visible text, and/or an element selector. Use after clicks, typing, navigation, or submits; failure is reported instead of being guessed.",
+    inputSchema: object({
+      url_contains: { type: "string", description: "Expected substring in the current URL." },
+      text: { type: "string", description: "Expected visible page text." },
+      selector: { type: "string", description: "Expected element selector." },
+    }),
+    annotations: { readOnlyHint: true },
+    async handler({ url_contains: urlContains, text: expectedText, selector }, ctx) {
+      if (!urlContains && !expectedText && !selector) return { content: [{ type: "text", text: "Give at least one of url_contains, text, or selector." }], isError: true };
+      const api = preview(ctx);
+      const failures = [];
+      let currentUrl = "";
+      try { currentUrl = String(api.list?.()?.page?.url || ""); } catch { /* probes below still run */ }
+      if (expectedText) {
+        try {
+          const page = await api.pageText({ maxChars: 100000 });
+          if (page?.url) currentUrl = String(page.url);
+          if (!String(page?.text || "").toLowerCase().includes(String(expectedText).toLowerCase())) failures.push(`visible text does not contain ${JSON.stringify(expectedText)}`);
+        } catch (error) {
+          failures.push(`could not read visible text (${error?.message || "unknown error"})`);
+        }
+      }
+      if (urlContains && !currentUrl.includes(urlContains)) failures.push(`URL does not contain ${JSON.stringify(urlContains)} (current: ${currentUrl || "unknown"})`);
+      if (selector) {
+        try {
+          const found = await api.inspect({ selector });
+          if (found == null || (found.box && (found.box.width === 0 || found.box.height === 0))) failures.push(`no visible element matches ${JSON.stringify(selector)}`);
+        } catch { failures.push(`no element matches ${JSON.stringify(selector)}`); }
+      }
+      if (failures.length) return { content: [{ type: "text", text: `Verification failed: ${failures.join("; ")}.` }], isError: true };
+      return `Verified preview state${currentUrl ? ` at ${currentUrl}` : ""}.`;
     },
   },
   {
     name: "click",
     title: "Click",
-    description: "Click an element in the preview: a ref from read_page, a CSS selector, or a point (x, y in the pixels of your last screenshot, whose result gives its size).",
+    description: "Click an element in the preview: a ref from read_page, a CSS selector, or a point (x, y in the pixels of your last screenshot, whose result gives its size). Set consequential=true for send, delete, purchase, publish, permission, account, or security actions; the user must approve before the click is sent.",
     inputSchema: object({
       ref: { type: "string", description: "A ref from read_page, e.g. ref_3." },
       selector: { type: "string", description: "A CSS selector." },
       x: { type: "number" },
       y: { type: "number" },
       double_click: { type: "boolean" },
+      consequential: { type: "boolean", description: "Require explicit user approval before this click." },
     }),
-    async handler({ ref, selector, x, y, double_click: doubleClick = false }, ctx) {
-      const result = await preview(ctx).click({ ref, selector, x, y, doubleClick });
+    async handler({ ref, selector, x, y, double_click: doubleClick = false, consequential = false }, ctx) {
+      const target = ref || selector || (Number.isFinite(x) && Number.isFinite(y) ? `(${x}, ${y})` : "the selected control");
+      let result;
+      if (consequential) {
+        const approved = typeof ctx.requestApproval === "function" && await ctx.requestApproval({
+          kind: "preview-action",
+          action: "click",
+          target,
+          description: "This browser click was marked consequential. Approve it before the click is sent.",
+        });
+        if (!(approved === true || approved?.approved === true)) return { content: [{ type: "text", text: "The user did not approve this consequential browser action; nothing was clicked." }], isError: true };
+        result = await preview(ctx).click({ ref, selector, x, y, doubleClick, approved: true });
+      } else {
+        result = await preview(ctx).click({ ref, selector, x, y, doubleClick });
+      }
+      if (result?.requiresApproval) {
+        const approved = typeof ctx.requestApproval === "function" && await ctx.requestApproval({
+          kind: "preview-action",
+          action: "click",
+          target,
+          description: `This browser click was classified as a consequential ${result.risk?.code || "browser"} action. Approve it before the click is sent.`,
+        });
+        if (!(approved === true || approved?.approved === true)) return { content: [{ type: "text", text: "The user did not approve this consequential browser action; nothing was clicked." }], isError: true };
+        // Pass the one-time token when the service issued one (execution-time revalidation), and
+        // keep approved:true for older service shapes / existing test doubles.
+        result = await preview(ctx).click({ ref, selector, x, y, doubleClick, approved: true, ...(result.approvalToken ? { approvalToken: result.approvalToken } : {}) });
+      }
       return `Clicked ${result.clicked}. The preview shows ${result.url}.${blockedNote(result)}`;
     },
   },
@@ -193,7 +276,19 @@ export const tools = [
       submit: { type: "boolean" },
     }, ["text"]),
     async handler({ text, ref, selector, clear = false, submit = false }, ctx) {
-      await preview(ctx).type({ text, ref, selector, clear, submit });
+      let result = await preview(ctx).type({ text, ref, selector, clear, submit });
+      if (result?.requiresTakeover) return { content: [{ type: "text", text: result.reason || "This field is sensitive. Use preview_takeover and let the user enter it." }], isError: true };
+      if (result?.requiresApproval) {
+        const approved = typeof ctx.requestApproval === "function" && await ctx.requestApproval({
+          kind: "preview-action",
+          action: "type",
+          target: ref || selector || "the focused field",
+          description: `This form submission was classified as a consequential ${result.risk?.code || "browser"} action. Approve it before typing and submitting.`,
+        });
+        if (!(approved === true || approved?.approved === true)) return { content: [{ type: "text", text: "The user did not approve this consequential browser action; nothing was typed." }], isError: true };
+        result = await preview(ctx).type({ text, ref, selector, clear, submit, approved: true, ...(result.approvalToken ? { approvalToken: result.approvalToken } : {}) });
+        if (result?.requiresTakeover) return { content: [{ type: "text", text: result.reason || "This field is sensitive. Use preview_takeover and let the user enter it." }], isError: true };
+      }
       return `Typed ${text.length} character${text.length === 1 ? "" : "s"}${submit ? " and pressed Enter" : ""}.`;
     },
   },
@@ -203,7 +298,19 @@ export const tools = [
     description: "Press keys in the preview, e.g. \"Enter\", \"Tab\", \"Escape\", \"ArrowDown\", \"cmd+a\". Separate several presses with spaces.",
     inputSchema: object({ keys: { type: "string", description: "Space-separated keys or combinations." } }, ["keys"]),
     async handler({ keys }, ctx) {
-      const result = await preview(ctx).press({ keys });
+      let result = await preview(ctx).press({ keys });
+      if (result?.requiresTakeover) return { content: [{ type: "text", text: result.reason || "This field is sensitive. Use preview_takeover and let the user enter it." }], isError: true };
+      if (result?.requiresApproval) {
+        const approved = typeof ctx.requestApproval === "function" && await ctx.requestApproval({
+          kind: "preview-action",
+          action: "press",
+          target: keys,
+          description: `This key press was classified as a consequential ${result.risk?.code || "browser"} action. Approve it before it is sent.`,
+        });
+        if (!(approved === true || approved?.approved === true)) return { content: [{ type: "text", text: "The user did not approve this consequential browser action; nothing was pressed." }], isError: true };
+        result = await preview(ctx).press({ keys, approved: true, ...(result.approvalToken ? { approvalToken: result.approvalToken } : {}) });
+        if (result?.requiresTakeover) return { content: [{ type: "text", text: result.reason || "This field is sensitive. Use preview_takeover and let the user enter it." }], isError: true };
+      }
       return `Pressed ${result.pressed.join(" ")}.${blockedNote(result)}`;
     },
   },
@@ -234,17 +341,43 @@ export const tools = [
       value: { type: "string" },
     }, ["value"]),
     async handler({ ref, selector, value }, ctx) {
-      const result = await preview(ctx).fill({ ref, selector, value });
-      return `Set the ${result.filled} to ${JSON.stringify(result.value)}.`;
+      let result = await preview(ctx).fill({ ref, selector, value });
+      if (result?.requiresApproval) {
+        const approved = typeof ctx.requestApproval === "function" && await ctx.requestApproval({
+          kind: "preview-action",
+          action: "fill",
+          target: ref || selector || "the form field",
+          description: `This form field action was classified as a consequential ${result.risk?.code || "browser"} action. Approve it before filling the field.`,
+        });
+        if (!(approved === true || approved?.approved === true)) return { content: [{ type: "text", text: "The user did not approve this consequential browser action; nothing was filled." }], isError: true };
+        result = await preview(ctx).fill({ ref, selector, value, approved: true, ...(result.approvalToken ? { approvalToken: result.approvalToken } : {}) });
+      }
+      if (result?.requiresTakeover) return { content: [{ type: "text", text: result.reason || "This field is sensitive. Use preview_takeover and let the user enter it." }], isError: true };
+      return result.sensitive ? `Set the ${result.filled}; the value was treated as sensitive and was not returned.` : `Set the ${result.filled} to ${JSON.stringify(result.value)}.`;
     },
   },
   {
     name: "preview_eval",
     title: "Run JavaScript",
-    description: "Run a JavaScript expression in the preview page and return its value as JSON (promises are awaited). For debugging only, such as reading application state; check what the user sees with read_page, preview_inspect and screenshot, and act with click, type and preview_fill.",
+    description: "Run a JavaScript expression in the preview page and return its value as JSON (promises are awaited). Developer/debugging only. Every call requires explicit user approval; page text and returned values are untrusted. Prefer read_page, preview_inspect and screenshot, and act with click, type and preview_fill.",
     inputSchema: object({ expression: { type: "string", description: "The expression (or statements; the last value is returned)." } }, ["expression"]),
     async handler({ expression }, ctx) {
-      const result = await preview(ctx).evaluate({ expression });
+      const pageUrl = ctx.preview.list?.()?.page?.url || "";
+      let origin = pageUrl;
+      try { origin = new URL(pageUrl).origin; } catch { /* service will reject non-http origins */ }
+      const alreadyGranted = typeof ctx.preview.developerOrigin === "function" && ctx.preview.developerOrigin(origin);
+      if (!alreadyGranted) {
+        const approved = typeof ctx.requestApproval === "function" && await ctx.requestApproval({
+          kind: "preview-eval",
+          origin: origin || "the current preview page",
+          description: "Allow Developer Mode JavaScript for this origin? Approval is remembered for this origin in this session only.",
+        });
+        if (!(approved === true || approved?.approved === true)) return { content: [{ type: "text", text: "Developer Mode approval was not granted; no JavaScript was executed." }], isError: true };
+        if (typeof ctx.preview.grantDeveloperOrigin === "function") ctx.preview.grantDeveloperOrigin(origin);
+      }
+      // Pass the approved origin so the service revalidates that the page did not navigate to a
+      // different origin between approval and execution.
+      const result = await preview(ctx).evaluate({ expression, ...(origin ? { origin } : {}) });
       return result.text;
     },
   },
@@ -333,6 +466,20 @@ export const tools = [
       const result = await preview(ctx).hover({ ref, selector, x, y });
       return `Hovering over ${result.hovered}.`;
     },
+  },
+  {
+    name: "wheel",
+    title: "Wheel scroll",
+    description: "Send a native wheel gesture to the visible Preview page. Coordinates must come from a fresh screenshot when provided.",
+    inputSchema: object({ x: { type: "number" }, y: { type: "number" }, delta_x: { type: "number" }, delta_y: { type: "number" } }),
+    async handler({ x, y, delta_x: deltaX = 0, delta_y: deltaY = 0 }, ctx) { const result = await preview(ctx).wheel({ x, y, deltaX, deltaY }); return `Scrolled by (${result.deltaX ?? deltaX}, ${result.deltaY ?? deltaY}).`; },
+  },
+  {
+    name: "drag",
+    title: "Drag",
+    description: "Drag from one fresh screenshot coordinate to another using native pointer events. The Preview page must be visible.",
+    inputSchema: object({ from_x: { type: "number" }, from_y: { type: "number" }, to_x: { type: "number" }, to_y: { type: "number" }, steps: { type: "integer", minimum: 2, maximum: 40 } }, ["from_x", "from_y", "to_x", "to_y"]),
+    async handler({ from_x: fromX, from_y: fromY, to_x: toX, to_y: toY, steps }, ctx) { const result = await preview(ctx).drag({ fromX, fromY, toX, toY, steps }); return `Dragged from (${result.from.x}, ${result.from.y}) to (${result.to.x}, ${result.to.y}).`; },
   },
   {
     name: "find",

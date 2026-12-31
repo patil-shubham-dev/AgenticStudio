@@ -112,7 +112,7 @@ function AgentTranscript({agent,item,ownerId=null,renderItem,loading,error,trans
     {resultNeeded && renderItem({id:`${item.id}-result`,type:'agentMessage',text:agent.result},agent.id)}
     {stats && !running && !loading && <p className="sag-stats" data-subagent-stats="">{agentConclusionText(stats)}</p>}
     {error && <p role="alert" className="source-tool-error">{error}</p>}
-    {running || loading ? <div role="status" className="sag-thinking"><SourceSpark size={18} state="thinking"/><span className="source-sr-only">{t("Thinking…")}</span></div> : !visible.length && !agent.result && <p className="sag-empty">{agent.status==='unknown'?t('No activity yet'):t(agent.status==='failed'?'No result — task failed':agent.status==='stopped'?'No result — task stopped':'No result — task ended')}</p>}
+    {running || loading ? <div role="status" className="sag-thinking"><span className="sag-thinking-orbit" aria-hidden="true"><SourceSpark size={18} state="thinking"/></span><span className="sag-thinking-label">{t("Thinking")}</span><span className="sag-thinking-dots" aria-hidden="true"><i/><i/><i/></span><span className="source-sr-only">{t("Thinking…")}</span></div> : !visible.length && !agent.result && <p className="sag-empty">{agent.status==='unknown'?t('No activity yet'):t(agent.status==='failed'?'No result — task failed':agent.status==='stopped'?'No result — task stopped':'No result — task ended')}</p>}
   </div></div>;
 }
 // A continuable sub-agent's follow-up box (the DeepSeek app's continuable conversations take follow-up prompts in

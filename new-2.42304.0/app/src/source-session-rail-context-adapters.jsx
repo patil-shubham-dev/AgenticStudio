@@ -20,6 +20,7 @@
 //   compacting  a compact is in flight
 //   fresh       the session has no turn and no report yet (c06cf64bb Sy spawnedFresh)
 //   onCompact   compact the session (main's executeCommand("compact")), undefined when the session cannot compact
+//   readInstructionDiagnostics()   prompt ownership and skill disclosure policy for the open context card
 //
 // Without a provider there is no bridge, so the card is not rendered (as the original without a composer footer).
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";

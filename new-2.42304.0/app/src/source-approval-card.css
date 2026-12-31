@@ -175,7 +175,7 @@ button.sac-heading:focus-visible { box-shadow: var(--cds-focus-shadow); }
      centred in a narrow card. Unlayered like the official injection, so it wins over the hint's .text-end utility. */
   .epitaxy-approval-read-hint { text-align: center; }
 }
-@keyframes sac-inline-enter { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sac-inline-enter { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes sac-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .sac-card, .sac-button-spinner i:last-child { animation: none; }

@@ -99,6 +99,7 @@ import "./style.css";
 import { SIDEBAR_WIDTH, clampSidebarWidth, effectiveSidebarWidth, narrowViewportQuery, storedSidebarWidth, trafficLightSpacerWidth } from "./sidebar-width-model.mjs";
 import { SourceGreeting, SourceStatsCard, useHomeStartedAt } from "./source-home";
 import { SourceActionCenter, SourceActionCenterPlaceholder, useSessionsLimit, usePullRequestsLimit } from "./source-action-center";
+import { SourceActivityCenter } from "./source-activity-center.jsx";
 import { classifyAttention, acknowledgementTime, unackedError, sortAttention, landingClear as shapeLandingClear, sessionTimestampMs, activePullRequestEntries, classifyPullRequest, sortPullRequestRows } from "./home-model.mjs";
 import { normalizeSidebarPreferences, sessionArchived, sessionParentId, unreadOnTurnCompleted, withCoreSections } from "./sidebar-model.js";
 import { SourceForkLineage, SourceForkMarker } from "./source-fork-lineage.jsx";
@@ -565,6 +566,7 @@ function App({ side = 0, initialSession = null }) {
     // A Language change reloads the window with Settings › Preferences open again (source-settings.jsx REOPEN_SETTINGS).
     [splitTip, setSplitTip] = useState(null),
     [settings, setSettingsState] = useState(() => { if (side !== 0) return false; try { const page = globalThis.sessionStorage?.getItem("code-desktop:reopen-settings"); if (page) { globalThis.sessionStorage.removeItem("code-desktop:reopen-settings"); return page; } } catch { /* no storage */ } return false; }),
+    [activityCenterOpen, setActivityCenterOpen] = useState(false),
     [localPreferences, setLocalPreferences] = useState({}),
     // Per-session transcript view overrides (official transcriptModeBySession,
     // newest-last, capped at 100); undefined means "follow the default".
@@ -3360,6 +3362,38 @@ function App({ side = 0, initialSession = null }) {
     document.addEventListener("keydown", toggle, true);
     return () => document.removeEventListener("keydown", toggle, true);
   }, [settings]);
+  // Unified Browser/Computer activity center: opened from Settings, the
+  // Ctrl/Cmd+Shift+A shortcut, or the `agentic-activity-center-open` event.
+  // Also applies the persisted high-contrast preference (or OS prefers-contrast).
+  useEffect(() => {
+    const openCenter = () => setActivityCenterOpen(true);
+    const onKey = (event) => {
+      if (event.repeat || event.isComposing || event.altKey) return;
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey) return;
+      if (String(event.key).toLowerCase() !== "a") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setActivityCenterOpen((value) => !value);
+    };
+    const contrastMedia = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-contrast: more)") : null;
+    const applyContrast = () => {
+      let stored = null;
+      try { stored = localStorage.getItem("code-desktop:high-contrast"); } catch { /* storage unavailable */ }
+      const enabled = stored === "true" || (stored !== "false" && contrastMedia?.matches === true);
+      document.documentElement.dataset.highContrast = enabled ? "true" : "false";
+    };
+    applyContrast();
+    contrastMedia?.addEventListener?.("change", applyContrast);
+    window.addEventListener("agentic-activity-center-open", openCenter);
+    window.addEventListener("local-contrast-change", applyContrast);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      contrastMedia?.removeEventListener?.("change", applyContrast);
+      window.removeEventListener("agentic-activity-center-open", openCenter);
+      window.removeEventListener("local-contrast-change", applyContrast);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, []);
   function navigate(id, options = {}) {
     if (id !== currentRef.current && guardFileEdits(() => navigate(id, options), { sessionId: currentRef.current, leavesSession: true })) return;
     // Split view: a session the other side already shows is focused there, never opened twice in one window.
@@ -6705,6 +6739,7 @@ function App({ side = 0, initialSession = null }) {
     // the thread tokenUsage report, the core's auto-compact limit, and its Compact session (executeCommand("compact")).
     context: current ? { usage: state.usage[current] ?? null, core: boot?.core, modelId: model || null,
       contextUsageId: current, readContextUsage: (id) => call("context-usage", { threadId: id, cwd: workdir }),
+      readInstructionDiagnostics: () => call("instructions", { op: "diagnostics", cwd: workdir }),
       running: running || (actionPending && operation?.operation !== "compact"), connected: !!boot?.connected,
       compacting: operation?.operation === "compact" && actionPending, fresh: !state.usage[current] && !(state.items[current]?.length > 0),
       onCompact: !session?.archived && !unsupportedMethods?.includes("thread/compact/start") ? () => executeCommand("compact") : undefined } : undefined,
@@ -7562,6 +7597,7 @@ function App({ side = 0, initialSession = null }) {
         onFolder={async()=>{const dir=await call("folder");if(dir){setBoot(b=>({...b,config:{...b.config,cwd:dir}}));setCwd(dir);setError("");navigate(null);}}}
         onReconnect={reconnect} onSwitchCore={switchCore} onLogin={(type, extra) => call("login", { type, ...extra })} onAccountAction={p=>call("account-auth",p)} onRefreshAccount={()=>call("account-auth",{operation:"refresh"})}
         onReveal={target=>call("reveal-settings",{target})} />}
+      {side === 0 && <SourceActivityCenter open={activityCenterOpen} onClose={() => setActivityCenterOpen(false)} call={call} />}
       {/* B29 nY: a worktree start without a working git (send() catch) says why and offers the download. */}
       {shownGitDialog.value && <SourceGitRequiredDialog key={`git-${shownGitDialog.key}`} failure={shownGitDialog.value} open={shownGitDialog.open} onExited={shownGitDialog.onExited}
         platform={/Win/i.test(navigator.platform) ? "win32" : /Linux/i.test(navigator.platform) ? "linux" : "darwin"}

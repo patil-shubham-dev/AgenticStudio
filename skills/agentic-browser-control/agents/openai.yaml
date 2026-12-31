@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agentic Browser Control"
+  short_description: "Operate and harden Agentic Studio browser control"
+  default_prompt: "Use $agentic-browser-control to design, implement, or audit safe browser control with user takeover and resume."

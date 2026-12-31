@@ -1,6 +1,6 @@
 {
   "name": "code-desktop-local",
-  "version": "0.2.187",
+  "version": "0.2.188",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -15,6 +15,8 @@
     "package": "npm run build && npm run build:native && node scripts/prepare-cowork-resource.mjs && electron-packager . 'Agentic Studio' --platform=darwin --arch=arm64 --app-bundle-id=local.code-desktop --icon=build/icon.icns --extend-info=scripts/extend-info.plist --out=../releases --overwrite --prune=false --ignore='^/src/(?!(workflow-progress-model|bridge-text-model|deliverable-records|agent-tool-titles|thread-history-model|turn-error-model|host-path-model)\\.mjs$)' --ignore='^/(tests|scripts|public|build|vite.config.js|index.html|package-lock.json)' --ignore='^/node_modules/(?!node-pty(/|$))' --ignore='^/node_modules/node-pty/(?!(package\\.json|LICENSE|lib|prebuilds)(/|$))' --ignore='^/node_modules/node-pty/prebuilds/(?!darwin-arm64(/|$))' --ignore='^/node_modules/node-pty/lib/.*\\.(test\\.js|map)$' --extra-resource=build/cowork/smol-bin.arm64.img --ignore='^/native/computer-use/(?!build(/|$))' --asar.unpackDir='{node_modules/node-pty/prebuilds,native/computer-use/build}' && node scripts/bundle-harness.mjs && node scripts/sign-local.mjs",
     "package:win": "npm run build && node scripts/package-win.mjs",
     "package:win:signed": "npm run build && node scripts/package-win-signed.mjs",
+    "smoke:desktop": "node scripts/packaged-desktop-smoke.mjs",
+    "smoke:desktop:preflight": "node scripts/packaged-desktop-smoke.mjs --preflight",
     "test:install:win": "node scripts/win-install-smoke.mjs",
     "check:chrome-bridge": "electron scripts/chrome-bridge-check.mjs",
     "office:live-smoke": "node scripts/office-live-smoke.mjs"

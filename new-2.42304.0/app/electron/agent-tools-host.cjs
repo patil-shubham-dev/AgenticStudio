@@ -56,6 +56,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { pathToFileURL } = require("node:url");
 const { INSTRUCTIONS } = require("./agent-tools-instructions.cjs");
+const { compactToolText } = require("./prompt-budget.cjs");
 
 const SERVER_NAME = "code_desktop";
 // The tool a core that can't defer tools loads the deferred groups with (deferredGroups below).
@@ -77,21 +78,22 @@ function safeEqual(a, b) {
 /** A handler's return value as an MCP CallToolResult. */
 function toolResult(value) {
   if (value && typeof value === "object" && Array.isArray(value.content)) {
-    return { content: value.content.filter((part) => part && typeof part === "object" && typeof part.type === "string"), ...(value.isError ? { isError: true } : {}), ...(value.structuredContent !== undefined ? { structuredContent: value.structuredContent } : {}),
+    const content = value.content.filter((part) => part && typeof part === "object" && typeof part.type === "string").map((part) => part.type === "text" && typeof part.text === "string" ? { ...part, text: compactToolText(part.text).text } : part);
+    return { content, ...(value.isError ? { isError: true } : {}), ...(value.structuredContent !== undefined ? { structuredContent: value.structuredContent } : {}),
       // An MCP result _meta passes through (the ccd_turn wrap_up answer carries {"claude/endTurn": true}).
       ...(value._meta && typeof value._meta === "object" && !Array.isArray(value._meta) ? { _meta: value._meta } : {}) };
   }
-  if (typeof value === "string") return { content: [{ type: "text", text: value.slice(0, MAX_TEXT) }] };
+  if (typeof value === "string") return { content: [{ type: "text", text: compactToolText(value.slice(0, MAX_TEXT)).text }] };
   if (value && typeof value === "object" && value.image && typeof value.image.data === "string") {
     const content = [];
-    if (typeof value.text === "string" && value.text) content.push({ type: "text", text: value.text.slice(0, MAX_TEXT) });
+    if (typeof value.text === "string" && value.text) content.push({ type: "text", text: compactToolText(value.text.slice(0, MAX_TEXT)).text });
     content.push({ type: "image", data: value.image.data, mimeType: value.image.mimeType || "image/png" });
     return { content };
   }
   if (value === undefined || value === null) return { content: [{ type: "text", text: "Done." }] };
   let text;
   try { text = JSON.stringify(value, null, 2); } catch { text = String(value); }
-  return { content: [{ type: "text", text: String(text).slice(0, MAX_TEXT) }] };
+  return { content: [{ type: "text", text: compactToolText(String(text).slice(0, MAX_TEXT)).text }] };
 }
 
 /** The Claude tool a module's tool stands in for (its own `native`, else the module's), or null. */
@@ -109,6 +111,9 @@ function validTool(tool) {
  * @param {object} options
  * @param {string} [options.toolsDir]        where the tool modules are (default ./agent-tools)
  * @param {(session: string|null, meta: {threadId?: string|null}) => ({id: string, cwd: string|null}|null)} options.resolveSession
+ * @param {(cwd: string|null, meta: {threadId?: string|null}) => ({id: string, cwd: string|null}|null)} [options.resolveAnonymousSession]
+ *        a fail-closed fallback for shared MCP servers whose core does not preserve the per-call session argument. It
+ *        must return a session only when the caller can be unambiguously bound to one active app session.
  * @param {(group: string) => boolean} [options.isGroupEnabled]
  * @param {(group: string) => boolean} [options.isGroupListed]  what tools/list offers (default: isGroupEnabled). A core
  *        that never reads the list again (Codex ignores tools/list_changed) is offered a group that is merely turned
@@ -136,6 +141,7 @@ function validTool(tool) {
 function createAgentToolsHost({
   toolsDir = path.join(__dirname, "agent-tools"),
   resolveSession,
+  resolveAnonymousSession = () => null,
   isGroupEnabled = () => true,
   isGroupListed = null,
   isToolListed = () => true,
@@ -352,7 +358,7 @@ function createAgentToolsHost({
   }
 
   /** The session a server's identity names: a bound start token, a thread id, else Codex's _meta.threadId. */
-  function sessionFor(identity, meta = {}, { scoped = false } = {}) {
+  function sessionFor(identity, meta = {}, { scoped = false, cwd = null } = {}) {
     // The server's own identity wins; a per-call one (meta.session, see agent-tools-server.mjs) serves a shared server.
     // A server holding a session's own credential (scoped) acts for that session only. A call the core itself names
     // a thread for (Codex's _meta.threadId: one server per thread, never shared) never takes the per-call session: that
@@ -361,7 +367,15 @@ function createAgentToolsHost({
     let named = typeof identity === "string" && identity ? identity : !scoped && !coreThread && typeof meta?.session === "string" && meta.session ? meta.session : null;
     if (named && START_TOKEN.test(named)) named = startTokens.get(named) ?? null;
     if (scoped && !named) return null;
-    return resolveSession(named, { threadId: !scoped && typeof meta?.threadId === "string" ? meta.threadId : null });
+    const resolved = resolveSession(named, { threadId: !scoped && typeof meta?.threadId === "string" ? meta.threadId : null });
+    if (resolved || scoped || named || coreThread) return resolved;
+    // OpenCode normally adds __code_desktop_session in its plugin/client-MCP path. Some installed versions can
+    // execute the shared server without that hook, though. Let the app supply a strictly unambiguous workspace
+    // binding so browser/computer tools remain usable, while never guessing between concurrent sessions.
+    try {
+      const fallback = resolveAnonymousSession(typeof cwd === "string" ? cwd : null, { threadId: null });
+      return fallback && typeof fallback.id === "string" && fallback.id ? fallback : null;
+    } catch { return null; }
   }
 
   const ids = (value) => (typeof value === "string" && value && value.length <= 200 ? value : null);
@@ -390,7 +404,7 @@ function createAgentToolsHost({
     const entry = calledEntry(tools.get(name), identity ?? (typeof meta?.threadId === "string" ? meta.threadId : null), connection, args);
     if (!entry || !isGroupEnabled(entry.group)) throw new Error(entry ? `${name} is turned off in Agentic Studio’s settings.` : `Unknown tool: ${name}`);
     if (!servedToCore(entry, identity)) throw new Error(`${name} isn’t offered to this agent: use its own ${entry.native ?? name} tool.`);
-    const session = sessionFor(identity, meta, { scoped });
+    const session = sessionFor(identity, meta, { scoped, cwd: connection?.cwd ?? null });
     if (!session?.id) throw new Error("This tool works only in an Agentic Studio session.");
     const caller = callerOf(meta);
     if (entry.tool.mainOnly === true && caller && caller !== session.id)

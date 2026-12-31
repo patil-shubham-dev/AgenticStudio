@@ -21,8 +21,8 @@ import { SourceSettingsButton } from "./source-settings-button.jsx";
 import { SourcePreviewSketch } from "./source-preview-sketch.jsx";
 import { matchSketchCommand } from './generated/code-editor/preview-sketch-keys.mjs';
 import {
-  ADD_SERVER_PROMPT, anyServerRunning, LOGS_HEIGHT, SHOW_RETRY_MS, SERVER_SETTLE_MS, boundsOf, clampLogsHeight, failedServer, failureLogLine, heldPort, isOccluded, logTone,
-  logsServer, logsSourceLabel, PREVIEW_LOGS_EXPANDED_KEY, readLogsExpanded, serverStartHold, startFailurePrompt, startFailureText, writeLogsExpanded,
+  ADD_SERVER_PROMPT, AGENT_ACTIVITY_VISIBLE_MS, agentActivityStatus, anyServerRunning, LOGS_HEIGHT, SHOW_RETRY_MS, SERVER_SETTLE_MS, boundsOf, clampLogsHeight, failedServer, failureLogLine, heldPort, isOccluded, logTone,
+  logsServer, logsSourceLabel, PREVIEW_LOGS_EXPANDED_KEY, readLogsExpanded, previewAgentState, serverStartHold, startFailurePrompt, startFailureText, writeLogsExpanded,
   pageError, pageRefused, pageServer, previewSurface, stoppedServer, sameBounds, serverErrorText, serverRows, serverMenuRows, serverStatus, showsPage, viewportLabel, viewportRows,
   launchEntryMissingText, noLaunchEntry, pickUnavailable, SKETCH_AWAIT_CAPTURE_MS,
 } from "./preview-model.mjs";
@@ -95,6 +95,76 @@ function DownloadNotice({ download, onReveal, onDismiss }) {
       <GhostButton label={t("Dismiss")} icon="X" onClick={onDismiss} />
     </div>
   );
+}
+
+// The page-level cursor is rendered inside the native WebContentsView. This small
+// companion HUD stays in the React-owned header so the user can still see what the
+// agent is doing while a page is loading, painting over its DOM, or being replaced.
+function PreviewAgentActivity({ activity }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!activity || activity.active === true || !Number.isFinite(activity.at)) return undefined;
+    const remaining = AGENT_ACTIVITY_VISIBLE_MS - (Date.now() - activity.at);
+    if (remaining <= 0) return undefined;
+    const timer = setTimeout(() => setTick((value) => value + 1), remaining + 20);
+    return () => clearTimeout(timer);
+  }, [activity]);
+  const status = agentActivityStatus(activity, Date.now());
+  if (!status) return null;
+  return (
+    <div className="spv-agent-activity" data-state={status} data-kind={activity.kind || undefined} role="status" aria-live="polite">
+      <span className="spv-agent-activity-mark" aria-hidden="true"><span /></span>
+      <span className="spv-agent-activity-text">{activity.action || t("Working in Preview")}</span>
+      <span className="spv-agent-activity-state">{status === "working" ? t("Working") : status === "failed" ? t("Failed") : t("Done")}</span>
+    </div>
+  );
+}
+
+function PreviewTakeoverNotice({ takeover, onClaim, onReturn, onCancel }) {
+  if (!takeover || !['waiting_user', 'user_control', 'resuming'].includes(takeover.status)) return null;
+  const userOwnsPage = takeover.status === 'user_control';
+  const resuming = takeover.status === 'resuming';
+  return (
+    <div className="spv-takeover" data-state={takeover.status} role="status" aria-live="assertive">
+      <span className="spv-takeover-mark" aria-hidden="true"><span /></span>
+      <div className="spv-takeover-copy">
+        <strong>{resuming ? t('Returning control to {assistant}', { assistant: assistantName() }) : userOwnsPage ? t('You have control of Preview') : t('{assistant} needs your input', { assistant: assistantName() })}</strong>
+        <span>{takeover.reason}</span>
+        {takeover.origin && <small>{takeover.origin}</small>}
+      </div>
+      {!userOwnsPage && !resuming && <SourceSettingsButton variant="primary" size="sm" onClick={onClaim}>{t('Take over')}</SourceSettingsButton>}
+      {userOwnsPage && <SourceSettingsButton variant="primary" size="sm" onClick={onReturn}>{t('Return control')}</SourceSettingsButton>}
+      {!resuming && <SourceSettingsButton variant="ghost" size="sm" onClick={onCancel}>{t('Cancel')}</SourceSettingsButton>}
+    </div>
+  );
+}
+
+function PreviewDeveloperModeNotice({ origin, onRevoke }) {
+  if (!origin) return null;
+  return <div className="spv-developer-mode" role="status">
+    <span className="spv-developer-mode-dot" aria-hidden="true" />
+    <span className="spv-developer-mode-copy"><strong>{t('Developer Mode')}</strong><small>{t('JavaScript approved for {origin}', { origin })}</small></span>
+    <SourceSettingsButton variant="ghost" size="sm" onClick={onRevoke}>{t('Forget')}</SourceSettingsButton>
+  </div>;
+}
+
+function PreviewActionReceipts({ receipts = [] }) {
+  const [open, setOpen] = useState(false);
+  const latest = receipts.at(-1);
+  if (!latest) return null;
+  return <div className="spv-receipts">
+    <SourceSettingsButton variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      <span className="spv-receipts-check" aria-hidden="true">✓</span>{t('Verified {count}', { count: receipts.length })}
+    </SourceSettingsButton>
+    {open && <div className="spv-receipts-popover" role="dialog" aria-label={t('Browser action receipts')}>
+      <div className="spv-receipts-heading"><strong>{t('Action receipts')}</strong><small>{t('Redacted activity history')}</small></div>
+      <div className="spv-receipts-list">{receipts.slice(-8).reverse().map(receipt => <div className="spv-receipt" key={receipt.id}>
+        <span className="spv-receipt-status" data-status={receipt.status} aria-hidden="true">{receipt.status === 'completed' ? '✓' : '!'}</span>
+        <span className="spv-receipt-copy"><strong>{receipt.kind || t('Browser action')}</strong><small>{receipt.target || receipt.url || t('No target')}</small></span>
+        <time>{receipt.durationMs ? `${receipt.durationMs}ms` : ''}</time>
+      </div>)}</div>
+    </div>}
+  </div>;
 }
 
 // cf580efe9 dr (readable 382-424): one detected server — a footnote caption ({framework} · port {port}, or port
@@ -843,8 +913,10 @@ export function SourcePreviewPane({ sessionId, desktop = globalThis.desktop, hea
     return server && server.status !== "running" && server.status !== "starting" && server.status !== "stopping" ? server : null;
   })();
   const paneHeight = pane.current?.clientHeight ?? 0;
+  const paneAgentState = previewAgentState(state?.agentActivity, state?.takeover);
+  const takeoverActive = paneAgentState === "takeover";
   return (
-    <aside ref={pane} className="source-file-panel detail-panel spv-pane" aria-label={t("Preview")} data-preview-surface={surface} data-sketching={sketch ? "" : undefined} data-page-tools={toolsOpen ? '' : undefined}
+    <aside ref={pane} className="source-file-panel detail-panel spv-pane" aria-label={t("Preview")} data-preview-surface={surface} data-sketching={sketch ? "" : undefined} data-page-tools={toolsOpen ? '' : undefined} data-agent-state={paneAgentState || undefined}
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
         const command = previewDOMTabKey(event, /Mac/.test(navigator.platform));
@@ -892,6 +964,9 @@ export function SourcePreviewPane({ sessionId, desktop = globalThis.desktop, hea
           onAllowedSites={desktop?.call ? () => setAllowedSites(true) : undefined}
           labels={{ showSessionLogs: logsOpen ? t('Hide dev server logs') : t('Show dev server logs'), openLinksInPreview: t('Open links in built-in browser') }} />
         </span>
+        <PreviewAgentActivity activity={takeoverActive ? null : state?.agentActivity} />
+        <PreviewDeveloperModeNotice origin={state?.developerModeOrigin} onRevoke={() => call('preview-developer-origin-revoke', { origin: state.developerModeOrigin }).then(setState, report)} />
+        <PreviewActionReceipts receipts={state?.actionReceipts} />
         {headerCenter}{controls}
       </header>
       <SourcePreviewNavigation followsPaneHeader canGoBack={!!state?.canGoBack} canGoForward={!!state?.canGoForward} canReload={!!state?.hasPage}
@@ -926,6 +1001,8 @@ export function SourcePreviewPane({ sessionId, desktop = globalThis.desktop, hea
           )}
           {wantsPage && occlusion.covered && occlusion.image && <img className="spv-capture" src={occlusion.image} alt="" draggable={false} />}
           {state?.viewport?.preset && state.viewport.preset !== "responsive" && wantsPage && <span className="spv-viewport-badge" aria-hidden="true">{viewportLabel(state.viewport)}</span>}
+          <PreviewTakeoverNotice takeover={state?.takeover} onClaim={() => call('preview-takeover-claim').then(setState, report)}
+            onReturn={() => call('preview-takeover-return').then(setState, report)} onCancel={() => call('preview-takeover-cancel').then(setState, report)} />
           {toolsOpen && <div className="spv-sketch-layer" data-drawing={sketch && sketch.backdrop !== undefined ? '' : undefined} data-preview-sketch="">
             <SourcePreviewSketch layerKey={`${sessionId}:${state?.activeTabId}`} ref={sketchRef} backdrop={sketch?.backdrop} barUnder
               pageTool={{ resting: showTools && !picking && !sketch ? { onHide: () => setShowTools(false) } : undefined, label: t('Select element'), shortcut: PICK_SHORTCUT, picking, canDraw: !!state?.hasPage && !!onAttachScreenshot, onTogglePick: togglePick, onDraw: toggleSketch }}

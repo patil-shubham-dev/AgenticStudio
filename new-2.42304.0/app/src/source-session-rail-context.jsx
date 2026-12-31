@@ -25,11 +25,12 @@
 //   ue = Ny() (memory file links of the breakdown: the path hover card and "open in editor"): not sliced (its file preview
 //                            closure); undefined, so H's memory rows show the plain path (H's own `label === void 0` branch)
 // and then `return D(gZ, { sessionRef: e, onCompact: qe ? He : void 0, contextTokens: Me, … })`.
-import { useCallback, useImperativeHandle, useMemo, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { RailContextPanel, contextWindowMax, contextWindowView } from "./generated/session-rail-context/context-compact.mjs";
 import { contextSummary } from "./generated/session-rail-context/context-tokens.mjs";
 import { contextUsedTokens } from "./generated/session-rail-context/context-panel.mjs";
 import { useRailContextHost, railWindowFacts, railLiveContextTokens, useRailContextReport } from "./source-session-rail-context-adapters.jsx";
+import "./source-session-rail-context.css";
 
 const NO_SERVED_WINDOWS = Object.freeze({});
 
@@ -47,6 +48,15 @@ export function RailContextUsage({ sessionRef: e, modelId: t, onCompact: r, pres
   const W = useMemo(() => railWindowFacts(host), [host]);
   // hZ V = R.data (Bp, asked while the breakdown is open): the host's categories report (useRailContextReport)
   const report = useRailContextReport(host, w && u);
+  const [diagnostics, setDiagnostics] = useState(null);
+  const readDiagnostics = useRef(host?.readInstructionDiagnostics);
+  readDiagnostics.current = host?.readInstructionDiagnostics;
+  useEffect(() => {
+    if (!w || !u || typeof readDiagnostics.current !== "function") return undefined;
+    let live = true;
+    Promise.resolve(readDiagnostics.current()).then((value) => { if (live) setDiagnostics(value ?? null); }, () => { if (live) setDiagnostics(null); });
+    return () => { live = false; };
+  }, [w, u]);
   const U = report ?? host?.report ?? null;
   const G = U === null && A !== null ? W ?? null : null;
   const De = useMemo(() => contextWindowMax({ usage: U, windowFacts: G, liveModel: host?.modelId ?? null, pickedModel: null, servedWindows: NO_SERVED_WINDOWS,
@@ -69,7 +79,13 @@ export function RailContextUsage({ sessionRef: e, modelId: t, onCompact: r, pres
   const { summary: Ye, contextPct: Xe } = contextSummary(Ne, Oe, A === null && U !== null, !w);
   const kt = !Be;
   if (!w || !host) return null;
-  return <RailContextPanel sessionRef={e} onCompact={qe ? He : undefined} contextTokens={Me} contextTokensOutdated={false} cold={st}
-    summary={Ye} contextPct={Xe} contextUsage={Ae} windowFacts={je} isFetching={false} staleSince={null} turnRunning={oe} noData={kt}
-    reportDue={false} staleEngineNotice={null} expanded={u} onToggle={de} memoryFileLink={undefined} />;
+  return <>
+    <RailContextPanel sessionRef={e} onCompact={qe ? He : undefined} contextTokens={Me} contextTokensOutdated={false} cold={st}
+      summary={Ye} contextPct={Xe} contextUsage={Ae} windowFacts={je} isFetching={false} staleSince={null} turnRunning={oe} noData={kt}
+      reportDue={false} staleEngineNotice={null} expanded={u} onToggle={de} memoryFileLink={undefined} />
+    {u && diagnostics ? <div data-context-diagnostics="true" role="status" aria-label="Instruction diagnostics">
+      Prompt: {diagnostics.instructionOwner || "unknown"} · Skills: {diagnostics.skills?.load || "unknown"}
+      {diagnostics.nativePromptSuppressed ? " · provider prompt suppressed" : ""}
+    </div> : null}
+  </>;
 }

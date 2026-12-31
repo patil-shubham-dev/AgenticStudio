@@ -1,0 +1,2120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A measured audit of Agentic Studio's fixed context prefix, and the changes that cut it by 74%.">
+<meta name="color-scheme" content="light">
+<title>Agentic Studio — Context Statement</title>
+<style>
+/* ============================================================
+   TOKENS
+   ============================================================ */
+:root {
+  --paper: #e9ece7;
+  --panel: #f6f7f3;
+  --ink: #121512;
+  --muted: #565e57;
+  --faint: #7c847c;
+  --rule: #c6ccc4;
+  --rule-strong: #8f978e;
+  --red: #b8331c;
+  --red-dark: #8e2412;
+  --red-wash: #f0d9d3;
+  --green: #1d5a46;
+  --green-dark: #123f31;
+  --green-wash: #d8e6de;
+  --blue: #1e4a6b;
+  --amber: #8a4f0e;
+  --display: "Bahnschrift", "Avenir Next Condensed", "Arial Narrow", "Helvetica Neue", sans-serif;
+  --body: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --mono: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+  --wrap: 1240px;
+  --gutter: 24px;
+  --section-pad: 84px;
+}
+
+/* ============================================================
+   RESET + BASE
+   ============================================================ */
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 17px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+}
+h1, h2, h3, p, figure, dl, dd, dt, ol, ul { margin: 0; }
+img, svg { display: block; max-width: 100%; }
+button, input { font: inherit; color: inherit; }
+a { color: inherit; }
+::selection { background: var(--red); color: var(--paper); }
+
+.wrap {
+  width: min(var(--wrap), calc(100% - var(--gutter) * 2));
+  margin-inline: auto;
+}
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.skip {
+  position: absolute;
+  left: 12px; top: -60px;
+  z-index: 20;
+  background: var(--ink);
+  color: var(--paper);
+  padding: 10px 14px;
+  font: 12px/1 var(--mono);
+  text-decoration: none;
+}
+.skip:focus { top: 12px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+.display {
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* ============================================================
+   MASTHEAD
+   ============================================================ */
+.masthead { border-bottom: 1px solid var(--rule-strong); }
+.mast-inner {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 18px 0 16px;
+}
+.mast-brand { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.brand-mark {
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+.brand-sub {
+  font: 10px/1.4 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mast-meta {
+  display: flex;
+  gap: 22px;
+  font: 10px/1.4 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mast-link {
+  font: 10px/1.4 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+  border-bottom: 1px solid var(--rule-strong);
+  padding-bottom: 3px;
+  white-space: nowrap;
+}
+.mast-link:hover { border-color: var(--ink); }
+
+/* ============================================================
+   HERO
+   ============================================================ */
+.hero { border-bottom: 1px solid var(--rule); }
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(320px, 5fr);
+  gap: clamp(36px, 5vw, 80px);
+  align-items: start;
+  padding: 64px 0 72px;
+}
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 10px/1.4 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 26px;
+}
+.eyebrow::before {
+  content: "";
+  width: 22px;
+  height: 1px;
+  background: var(--red);
+}
+.hero-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.18em;
+  row-gap: 0.02em;
+  max-width: 100%;
+}
+.h1-num {
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: clamp(4.2rem, 8.2vw, 6rem);
+  line-height: 0.9;
+  letter-spacing: -0.035em;
+  color: var(--red);
+}
+.h1-unit {
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 500;
+  font-size: clamp(1rem, 1.5vw, 1.25rem);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.h1-rest {
+  flex-basis: 100%;
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: clamp(2.7rem, 5.4vw, 4.2rem);
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+}
+.hero-dek {
+  margin-top: 26px;
+  max-width: 52ch;
+  font-size: clamp(1.02rem, 1.35vw, 1.18rem);
+  line-height: 1.55;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+.hero-dek strong { color: var(--ink); font-weight: 600; }
+.hero-meta {
+  margin-top: 28px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+  font: 10px/1.7 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  max-width: 100%;
+}
+.hero-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+  min-height: 44px;
+  font: 11px/1.4 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+  border-bottom: 1px solid var(--rule-strong);
+  padding-bottom: 4px;
+}
+.hero-link:hover { border-color: var(--ink); }
+.hero-link span { color: var(--red); }
+
+/* ============================================================
+   SUMMARY PANEL
+   ============================================================ */
+.summary {
+  border: 1px solid var(--rule-strong);
+  border-top: 4px solid var(--red);
+  background: var(--panel);
+  padding: 22px 22px 20px;
+  align-self: start;
+}
+.sum-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--rule-strong);
+}
+.sum-title {
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: 1.05rem;
+  letter-spacing: -0.01em;
+}
+.sum-sub {
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.sum-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 14px;
+  align-items: baseline;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+.sum-row .num { font-size: 13px; }
+.sum-pct { width: 38px; text-align: right; color: var(--muted); font: 11px/1 var(--mono); }
+.sum-total {
+  border-bottom: 0;
+  border-top: 2px solid var(--ink);
+  margin-top: 2px;
+  padding-top: 14px;
+  padding-bottom: 4px;
+  font-weight: 600;
+}
+.sum-total .num { font-size: 20px; color: var(--red); }
+.sum-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  margin: 14px 0 10px;
+  background: var(--rule);
+}
+.sum-bar span { display: block; height: 100%; }
+.seg-cu { background: var(--red); }
+.seg-preview { background: #4b544c; }
+.seg-other { background: #8a918a; }
+.seg-prompt { background: #b9c0b7; }
+.sum-caption {
+  font: 10px/1.55 var(--mono);
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.sum-caption strong { color: var(--ink); font-weight: 600; }
+
+/* ============================================================
+   SECTION SHELL
+   ============================================================ */
+.section {
+  padding: var(--section-pad) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.section-grid {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: clamp(28px, 4vw, 56px);
+}
+.section-aside {
+  padding-top: 4px;
+}
+.section-num {
+  display: block;
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: 2.5rem;
+  line-height: 0.9;
+  letter-spacing: -0.03em;
+  color: var(--red);
+}
+.section-kicker {
+  display: block;
+  margin-top: 8px;
+  font: 9px/1.5 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.section-body { min-width: 0; }
+.section-title {
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: clamp(2rem, 3.5vw, 3.1rem);
+  line-height: 1.03;
+  letter-spacing: -0.025em;
+  max-width: 22ch;
+  text-wrap: balance;
+}
+.section-dek {
+  margin-top: 16px;
+  max-width: 64ch;
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.section-dek strong { color: var(--ink); font-weight: 600; }
+.section-note {
+  margin-top: 34px;
+  padding: 15px 0 15px 18px;
+  border-left: 2px solid var(--rule-strong);
+  max-width: 78ch;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.section-note strong { color: var(--ink); font-weight: 600; }
+.section-note .num { color: var(--ink); }
+
+/* ============================================================
+   COMPOSITION LEDGER
+   ============================================================ */
+.ledger {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 38px;
+}
+.ledger th {
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--rule-strong);
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-align: left;
+  font-weight: 400;
+}
+.ledger th.t-num,
+.ledger td.t-num { text-align: right; }
+.ledger td {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+  font-size: 14px;
+}
+.ledger td.t-num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding-left: 18px;
+}
+.ledger .item-name {
+  display: block;
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.ledger .item-desc {
+  display: block;
+  max-width: 38ch;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ledger th.t-share {
+  text-align: right;
+  padding-left: 18px;
+}
+.ledger td.t-share {
+  width: 118px;
+  padding-left: 18px;
+}
+.share-num {
+  display: block;
+  margin-bottom: 5px;
+  font: 10px/1 var(--mono);
+  text-align: right;
+}
+.share-track {
+  display: block;
+  height: 4px;
+  background: var(--rule);
+}
+.share-track span {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  background: var(--ink);
+}
+.ledger tr.is-cu .share-track span { background: var(--red); }
+.ledger tfoot td {
+  padding-top: 14px;
+  padding-bottom: 0;
+  border-top: 2px solid var(--ink);
+  border-bottom: 0;
+  font-weight: 600;
+}
+.ledger tfoot td.t-num { font-size: 16px; }
+.ledger tfoot .total-tokens { color: var(--red); }
+.ledger tfoot .item-desc { font-weight: 400; }
+.table-note {
+  margin-top: 14px;
+  max-width: 72ch;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* ============================================================
+   BENCHMARK
+   ============================================================ */
+.bench { margin-top: 38px; }
+.bench-row {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr) 68px;
+  gap: 16px;
+  align-items: center;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.bench-ref-row + .bench-row { border-top: 1px solid var(--rule); }
+.bench-label {
+  font-size: 13px;
+  line-height: 1.3;
+}
+.bench-label span {
+  display: block;
+  margin-top: 2px;
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.bench-track {
+  position: relative;
+  height: 22px;
+}
+.bench-track::before {
+  content: "";
+  position: absolute;
+  left: 20.3%;
+  top: -4px;
+  bottom: -4px;
+  z-index: 2;
+  border-left: 1px dashed var(--rule-strong);
+  pointer-events: none;
+}
+.bench-bar {
+  position: absolute;
+  left: 0;
+  top: 3px;
+  height: 16px;
+  z-index: 1;
+  background: var(--ink);
+}
+.bench-range {
+  position: absolute;
+  top: 3px;
+  height: 16px;
+  border: 1px dashed var(--rule-strong);
+  background: repeating-linear-gradient(135deg, transparent 0 4px, rgba(30, 74, 107, 0.13) 4px 8px);
+}
+.bench-value {
+  font: 11px/1.4 var(--mono);
+  text-align: right;
+  white-space: nowrap;
+}
+.bench-ref-row {
+  padding: 0;
+  border: 0;
+  align-items: end;
+}
+.bench-ref-row .bench-track { height: 18px; }
+.bench-ref-row .bench-track::before { display: none; }
+.bench-ref-label {
+  position: absolute;
+  left: 20.3%;
+  bottom: 1px;
+  transform: translateX(-50%);
+  font: 9px/1 var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.bench-all { background: #b9c0b7; }
+.bench-today { background: var(--red); }
+.bench-cuoff { background: #4b544c; }
+.bench-oc { background: var(--blue); }
+.bench-target { background: var(--green); }
+.is-target .bench-label { color: var(--green); font-weight: 600; }
+.is-target .bench-value { color: var(--green); }
+.is-today .bench-label { font-weight: 600; }
+.bench-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin-top: 14px;
+  font: 10px/1.6 var(--mono);
+  color: var(--muted);
+}
+.bench-note strong { color: var(--ink); font-weight: 600; }
+
+/* ============================================================
+   EXPOSURE
+   ============================================================ */
+.exposure-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 34px;
+  margin-top: 40px;
+}
+.expo {
+  border-top: 2px solid var(--ink);
+  padding-top: 15px;
+}
+.expo-kicker {
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.expo-number {
+  margin-top: 12px;
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: clamp(2.7rem, 4.4vw, 4.1rem);
+  line-height: 0.92;
+  letter-spacing: -0.03em;
+}
+.expo-unit {
+  margin-top: 5px;
+  font: 10px/1.5 var(--mono);
+  color: var(--muted);
+}
+.expo-chart {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 46px;
+  margin: 22px 0 18px;
+}
+.expo-caption {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.expo-caption strong { color: var(--ink); font-weight: 600; }
+
+.quota-row {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) 42px;
+  gap: 9px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.quota-row:last-child { margin-bottom: 0; }
+.quota-label {
+  font: 9px/1.3 var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.quota-track { display: block; height: 14px; background: var(--rule); }
+.quota-fill { display: block; height: 100%; }
+.quota-fill.today { background: var(--red); }
+.quota-fill.target { background: var(--green); }
+.quota-value {
+  font: 9px/1.3 var(--mono);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.window-mini {
+  display: flex;
+  height: 26px;
+  border: 1px solid var(--rule-strong);
+  background: var(--rule);
+  overflow: hidden;
+}
+.window-mini .prefix {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  background: var(--red);
+  color: var(--paper);
+  font: 9px/1 var(--mono);
+  white-space: nowrap;
+}
+.window-mini .free { flex: 1; background: var(--rule); }
+.window-scale {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font: 9px/1.3 var(--mono);
+  color: var(--muted);
+}
+
+.over-frame {
+  position: relative;
+  height: 26px;
+  border: 1px solid var(--rule-strong);
+}
+.over-fill {
+  height: 100%;
+  width: 100%;
+  background: repeating-linear-gradient(135deg, var(--red) 0 6px, var(--red-dark) 6px 12px);
+}
+.over-tag {
+  position: absolute;
+  right: 0;
+  top: -19px;
+  font: 9px/1 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--red);
+}
+.over-note {
+  margin-top: 6px;
+  font: 9px/1.3 var(--mono);
+  color: var(--red);
+}
+
+/* ============================================================
+   REMEDIATION
+   ============================================================ */
+.spotlight {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr);
+  gap: clamp(32px, 4vw, 56px);
+  margin-top: 38px;
+  padding-bottom: 40px;
+  border-bottom: 1px solid var(--rule-strong);
+}
+.spot-kicker {
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--green);
+}
+.spot-title {
+  margin-top: 10px;
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: clamp(1.8rem, 2.7vw, 2.4rem);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+.spot-saving {
+  margin-top: 14px;
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: clamp(2.8rem, 4.5vw, 3.8rem);
+  line-height: 0.9;
+  letter-spacing: -0.03em;
+  color: var(--green);
+}
+.spot-saving small {
+  display: block;
+  margin-top: 6px;
+  font: 10px/1.4 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  letter-spacing: 0.06em;
+}
+.spot-copy {
+  margin-top: 18px;
+  max-width: 54ch;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.spot-copy strong { color: var(--ink); font-weight: 600; }
+.spot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  font: 9px/1.5 var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.spot-meta b { color: var(--ink); font-weight: 600; }
+.spot-chart { align-self: center; }
+.ba-head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ba-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 46px;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.ba-label {
+  font: 9px/1.3 var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ba-track { display: block; height: 20px; background: var(--rule); }
+.ba-fill { display: block; height: 100%; }
+.ba-today { background: var(--red); }
+.ba-after { background: var(--green); }
+.ba-value { font: 10px/1.3 var(--mono); text-align: right; }
+.ba-note {
+  margin-top: 14px;
+  font: 9px/1.5 var(--mono);
+  color: var(--green);
+  text-align: right;
+}
+
+.fix-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 6px;
+}
+.fix-table th {
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--rule-strong);
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-align: left;
+  font-weight: 400;
+}
+.fix-table td {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+  font-size: 13px;
+}
+.fix-rank {
+  width: 34px;
+  padding-right: 10px !important;
+  font: 10px/1.5 var(--mono);
+  color: var(--red);
+}
+.fix-action strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.fix-action span {
+  display: block;
+  max-width: 56ch;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.fix-effect {
+  width: 150px;
+  padding-left: 18px !important;
+  font: 11px/1.5 var(--mono);
+  color: var(--green);
+  white-space: nowrap;
+}
+.fix-effort {
+  width: 78px;
+  padding-left: 18px !important;
+  font: 9px/1.5 var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ============================================================
+   WATERFALL
+   ============================================================ */
+.waterfall {
+  margin-top: 40px;
+  padding-top: 26px;
+  border-top: 1px solid var(--rule-strong);
+}
+.wf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 18px;
+}
+.wf-kicker {
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.wf-big {
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: clamp(2.6rem, 4.2vw, 3.4rem);
+  line-height: 0.9;
+  letter-spacing: -0.03em;
+  color: var(--green);
+}
+.wf-delta {
+  font: 11px/1.4 var(--mono);
+  color: var(--green);
+}
+.wf-sub {
+  margin-top: 8px;
+  max-width: 68ch;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.wf-plot {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  margin-top: 30px;
+}
+.wf-axis {
+  position: relative;
+  height: 220px;
+}
+.wf-axis span {
+  position: absolute;
+  right: 8px;
+  transform: translateY(50%);
+  font: 9px/1 var(--mono);
+  color: var(--muted);
+}
+.wf-area { position: relative; min-width: 0; }
+.wf-grid { position: absolute; inset: 0; }
+.wf-grid i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed var(--rule);
+}
+.wf-cols {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+.wf-col { min-width: 0; }
+.wf-track { position: relative; height: 220px; }
+.wf-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--bottom);
+  height: var(--height);
+  background: var(--green);
+}
+.wf-col:not(:first-child) .wf-track::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  width: 8px;
+  top: calc(100% - var(--bottom) - var(--height));
+  border-top: 1px solid var(--rule-strong);
+}
+.wf-start { background: var(--red); }
+.wf-save {
+  background: var(--green-wash);
+  border-top: 2px solid var(--green);
+}
+.wf-target { background: var(--green); }
+.wf-value {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--bottom) + var(--height) + 7px);
+  text-align: center;
+  font: 10px/1 var(--mono);
+  white-space: nowrap;
+}
+.wf-label {
+  display: block;
+  margin-top: 8px;
+  text-align: center;
+  font: 9px/1.3 var(--mono);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.wf-caption {
+  margin-top: 18px;
+  max-width: 74ch;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.wf-caption strong { color: var(--ink); font-weight: 600; }
+
+/* ============================================================
+   WORKSHEET
+   ============================================================ */
+.worksheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  margin-top: 38px;
+  border: 1px solid var(--rule-strong);
+  background: var(--panel);
+}
+.ws-controls {
+  padding: 26px 28px 28px;
+  border-right: 1px solid var(--rule);
+  min-width: 0;
+}
+.ws-result {
+  display: flex;
+  flex-direction: column;
+  padding: 26px 28px 28px;
+  min-width: 0;
+}
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.preset {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 4px 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  cursor: pointer;
+}
+.preset:hover { color: var(--ink); }
+.preset[aria-pressed="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--red);
+}
+.control-group {
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.control-group legend {
+  padding: 0;
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.seg-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.seg { position: relative; display: inline-flex; }
+.seg input {
+  position: absolute;
+  width: 1px; height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.seg span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 42px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule-strong);
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.seg b {
+  font: 9px/1 var(--mono);
+  font-weight: 400;
+  color: var(--muted);
+}
+.seg input:checked + span {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+.seg input:checked + span b { color: var(--paper); }
+.seg input:focus-visible + span {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 44px;
+  padding: 9px 0;
+  cursor: pointer;
+}
+.check + .check { border-top: 1px solid var(--rule); }
+.check input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  border: 1px solid var(--ink);
+  background: transparent;
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+}
+.check input[type="checkbox"]::before {
+  content: "";
+  width: 5px;
+  height: 9px;
+  border: solid var(--paper);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) scale(0);
+  transition: transform 0.12s ease;
+}
+.check input[type="checkbox"]:checked { background: var(--ink); }
+.check input[type="checkbox"]:checked::before { transform: rotate(45deg) scale(1); }
+.check input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.check strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.check small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.ws-result-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.live-tag { color: var(--green); }
+.result-number {
+  margin-top: 20px;
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: clamp(4rem, 7vw, 6rem);
+  line-height: 0.86;
+  letter-spacing: -0.035em;
+  color: var(--red);
+  transition: color 0.25s ease;
+}
+.result-number.mid { color: var(--amber); }
+.result-number.low { color: var(--green); }
+.result-number .unit {
+  margin-left: 8px;
+  font-family: var(--body);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.result-delta {
+  margin-top: 8px;
+  font: 10px/1.4 var(--mono);
+  color: var(--green);
+}
+.window-bar {
+  position: relative;
+  height: 22px;
+  margin-top: 20px;
+  border: 1px solid var(--rule-strong);
+  background: var(--rule);
+  overflow: hidden;
+}
+.window-fill {
+  height: 100%;
+  min-width: 3px;
+  background: var(--red);
+  transition: width 0.35s ease, background-color 0.35s ease;
+}
+.window-fill.mid { background: var(--amber); }
+.window-fill.low { background: var(--green); }
+.window-bar.over .window-fill {
+  background: repeating-linear-gradient(135deg, var(--red) 0 6px, var(--red-dark) 6px 12px);
+}
+.window-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  font: 9px/1.4 var(--mono);
+  color: var(--muted);
+}
+.window-meta .over-label { color: var(--red); }
+.result-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 18px;
+  margin-top: auto;
+  padding-top: 22px;
+  border-top: 1px solid var(--rule);
+}
+.result-stats dt {
+  font: 9px/1.4 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.result-stats dd {
+  margin: 2px 0 0;
+  font: 15px/1.2 var(--mono);
+}
+.result-verdict {
+  margin-top: 20px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.result-verdict strong { font-weight: 600; }
+.mini-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 12px;
+  font: 9px/1.5 var(--mono);
+  color: var(--muted);
+}
+.mini-breakdown b { color: var(--ink); font-weight: 400; }
+
+/* ============================================================
+   NOTES + FOOTER
+   ============================================================ */
+.notes { padding-bottom: 64px; border-bottom: 0; }
+.notes-grid {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: clamp(28px, 4vw, 56px);
+}
+.notes-title {
+  font-family: var(--display);
+  font-stretch: 90%;
+  font-weight: 600;
+  font-size: 1.35rem;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  max-width: 12ch;
+}
+.note-list {
+  columns: 2;
+  column-gap: 48px;
+  padding-left: 0;
+  list-style: none;
+  counter-reset: note;
+}
+.note-list li {
+  break-inside: avoid;
+  margin-bottom: 20px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.note-list li::before {
+  counter-increment: note;
+  content: "0" counter(note);
+  display: block;
+  margin-bottom: 3px;
+  font: 9px/1.2 var(--mono);
+  color: var(--red);
+}
+.note-list strong { color: var(--ink); font-weight: 600; }
+.note-list .num { color: var(--ink); }
+
+.footer {
+  border-top: 3px double var(--rule-strong);
+  padding: 22px 0 34px;
+}
+.footer-grid {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.footer-brand {
+  font: 10px/1.5 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.footer-meta {
+  font: 9px/1.5 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.footer-note {
+  margin-top: 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.footer a {
+  text-decoration: none;
+  border-bottom: 1px solid var(--rule-strong);
+}
+.footer a:hover { border-color: var(--ink); }
+
+/* ============================================================
+   RESPONSIVE
+   ============================================================ */
+@media (max-width: 1100px) {
+  .hero-grid { grid-template-columns: 1fr; }
+  .summary { max-width: 560px; }
+  .bench-row { grid-template-columns: 200px minmax(0, 1fr) 60px; }
+}
+
+@media (max-width: 900px) {
+  .section-grid,
+  .notes-grid { grid-template-columns: 1fr; gap: 18px; }
+  .section-aside {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding-top: 0;
+  }
+  .section-num { font-size: 1.8rem; }
+  .section-kicker { margin-top: 0; }
+  .exposure-grid { grid-template-columns: 1fr; gap: 30px; }
+  .spotlight { grid-template-columns: 1fr; }
+  .worksheet { grid-template-columns: 1fr; }
+  .ws-controls {
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .note-list { columns: 1; }
+}
+
+@media (max-width: 700px) {
+  :root { --gutter: 18px; --section-pad: 60px; }
+  .mast-meta { display: none; }
+  .hero-grid { padding: 40px 0 50px; gap: 34px; }
+  .h1-num { font-size: clamp(3.4rem, 15vw, 4.4rem); }
+  .h1-rest { font-size: clamp(2.35rem, 10.5vw, 3rem); }
+  .h1-unit { font-size: 0.85rem; }
+  .summary { max-width: none; padding: 18px 18px 16px; }
+  .ledger .col-tools,
+  .ledger .col-chars { display: none; }
+  .ledger td.t-share { width: 88px; padding-left: 12px; }
+  .ledger td.t-num { padding-left: 12px; }
+  .ledger .item-desc { max-width: 30ch; }
+  .bench-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding: 12px 0;
+  }
+  .bench-label { grid-column: 1; }
+  .bench-value { grid-column: 2; }
+  .bench-track { grid-column: 1 / -1; grid-row: 2; }
+  .bench-ref-row { display: none; }
+  .bench-note { margin-top: 12px; }
+  .fix-table thead { display: none; }
+  .fix-table,
+  .fix-table tbody,
+  .fix-table tr,
+  .fix-table td { display: block; width: 100%; }
+  .fix-table tr {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .fix-table td {
+    padding: 0;
+    border: 0;
+  }
+  .fix-rank { margin-bottom: 3px; }
+  .fix-effect,
+  .fix-effort {
+    display: inline-block;
+    width: auto;
+    padding-left: 0 !important;
+    margin-top: 6px;
+    margin-right: 16px;
+  }
+  .wf-plot { grid-template-columns: 1fr; }
+  .wf-axis { display: none; }
+  .wf-track { height: 170px; }
+  .wf-cols { gap: 4px; }
+  .wf-col:not(:first-child) .wf-track::before { left: -4px; width: 4px; }
+  .wf-value { font-size: 9px; }
+  .wf-label { font-size: 8px; }
+  .ws-controls,
+  .ws-result { padding: 20px; }
+  .footer-grid { flex-direction: column; gap: 6px; }
+}
+
+@media (max-width: 420px) {
+  .brand-sub { display: none; }
+  .sum-row { gap: 8px; }
+  .sum-pct { width: 32px; }
+  .expo-number { font-size: 2.9rem; }
+  .result-number { font-size: 4.2rem; }
+  .result-stats { gap: 10px 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+@media print {
+  :root { --paper: #fff; --panel: #fff; }
+  body { font-size: 10.5pt; }
+  .skip, .mast-link, .hero-link, .preset-row, .ws-controls, .footer a { display: none; }
+  .section { padding: 22px 0; break-inside: avoid; }
+  .worksheet { grid-template-columns: 1fr; }
+  .ws-result { padding: 0; }
+  .sum-bar span,
+  .quota-fill,
+  .window-mini .prefix,
+  .over-fill,
+  .bench-bar,
+  .bench-range,
+  .wf-bar,
+  .ba-fill,
+  .window-fill,
+  .share-track span {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="masthead">
+  <div class="wrap mast-inner">
+    <div class="mast-brand">
+      <span class="brand-mark">Agentic Studio</span>
+      <span class="brand-sub">Context Statement</span>
+    </div>
+    <div class="mast-meta">
+      <span>Measured 03 Dec 2026</span>
+      <span>Build 0.2.187</span>
+    </div>
+    <a class="mast-link" href="#worksheet">Worksheet <span aria-hidden="true">↓</span></a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <div class="eyebrow">Statement of fixed charges</div>
+        <h1 class="hero-title" id="hero-title">
+          <span class="h1-num">26,900</span>
+          <span class="h1-unit">tokens</span>
+          <span class="h1-rest">before you type.</span>
+        </h1>
+        <p class="hero-dek">That is the default prefix Agentic Studio sends with every request: the system prompt, tool definitions, and instructions. It is <strong>3.7× OpenCode's</strong> prefix. One feature is more than half of it.</p>
+        <div class="hero-meta">Measured on DeepSeek Flash · 82 app + 27 harness + 1 loader · chars ÷ 4</div>
+        <a class="hero-link" href="#worksheet">Try the worksheet <span aria-hidden="true">→</span></a>
+      </div>
+      <aside class="summary" aria-labelledby="summary-title">
+        <div class="sum-head">
+          <div class="sum-title" id="summary-title">Summary of charges</div>
+          <div class="sum-sub">Per request</div>
+        </div>
+        <div class="sum-row"><span>Computer use</span><span class="num">15.3k</span><span class="sum-pct">57%</span></div>
+        <div class="sum-row"><span>Preview tools</span><span class="num">2.7k</span><span class="sum-pct">10%</span></div>
+        <div class="sum-row"><span>Other tools</span><span class="num">7.5k</span><span class="sum-pct">28%</span></div>
+        <div class="sum-row"><span>Prompt &amp; loader</span><span class="num">1.4k</span><span class="sum-pct">5%</span></div>
+        <div class="sum-row sum-total"><span>Total</span><span class="num">26.9k</span><span class="sum-pct">100%</span></div>
+        <div class="sum-bar" role="img" aria-label="Computer use 57 percent, preview tools 10 percent, other tools 28 percent, prompt and loader 5 percent.">
+          <span class="seg-cu" style="width:56.9%"></span>
+          <span class="seg-preview" style="width:10.2%"></span>
+          <span class="seg-other" style="width:27.7%"></span>
+          <span class="seg-prompt" style="width:5.2%"></span>
+        </div>
+        <p class="sum-caption"><strong>Computer use is 41 tools.</strong> It is on by default, before the user has granted access.</p>
+      </aside>
+    </div>
+  </section>
+
+  <section class="section" id="composition" aria-labelledby="composition-title">
+    <div class="wrap section-grid">
+      <div class="section-aside">
+        <span class="section-num">01</span>
+        <span class="section-kicker">Composition</span>
+      </div>
+      <div class="section-body">
+        <h2 class="section-title" id="composition-title">One feature is more than half the bill.</h2>
+        <p class="section-dek">Computer use adds 41 tool definitions: screenshots, clicks, typing, and app control. You pay for all of them on every request, even when the feature has no permission to act.</p>
+
+        <table class="ledger">
+          <thead>
+            <tr>
+              <th>Line item</th>
+              <th class="t-num col-tools">Tools</th>
+              <th class="t-num col-chars">Chars</th>
+              <th class="t-num">Tokens</th>
+              <th class="t-share">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="is-cu">
+              <td><span class="item-name">Computer use</span><span class="item-desc">Screenshots, clicks, typing, app control.</span></td>
+              <td class="t-num col-tools">41</td>
+              <td class="t-num col-chars">61,186</td>
+              <td class="t-num">15,297</td>
+              <td class="t-share"><span class="share-num">56.9%</span><span class="share-track"><span style="width:56.9%"></span></span></td>
+            </tr>
+            <tr>
+              <td><span class="item-name">Preview tools</span><span class="item-desc">Browser preview: navigate, click, inspect.</span></td>
+              <td class="t-num col-tools">21</td>
+              <td class="t-num col-chars">10,929</td>
+              <td class="t-num">2,732</td>
+              <td class="t-share"><span class="share-num">10.2%</span><span class="share-track"><span style="width:10.2%"></span></span></td>
+            </tr>
+            <tr>
+              <td><span class="item-name">Turn planner</span><span class="item-desc">update_plan and wrap_up.</span></td>
+              <td class="t-num col-tools">2</td>
+              <td class="t-num col-chars">7,090</td>
+              <td class="t-num">1,772</td>
+              <td class="t-share"><span class="share-num">6.6%</span><span class="share-track"><span style="width:6.6%"></span></span></td>
+            </tr>
+            <tr>
+              <td><span class="item-name">Terminal</span><span class="item-desc">Read and run terminal tabs.</span></td>
+              <td class="t-num col-tools">5</td>
+              <td class="t-num col-chars">4,592</td>
+              <td class="t-num">1,148</td>
+              <td class="t-share"><span class="share-num">4.3%</span><span class="share-track"><span style="width:4.3%"></span></span></td>
+            </tr>
+            <tr>
+              <td><span class="item-name">Other app tools</span><span class="item-desc">Sessions, host, notifications, widgets.</span></td>
+              <td class="t-num col-tools">13</td>
+              <td class="t-num col-chars">12,936</td>
+              <td class="t-num">3,234</td>
+              <td class="t-share"><span class="share-num">12.0%</span><span class="share-track"><span style="width:12%"></span></span></td>
+            </tr>
+            <tr>
+              <td><span class="item-name">Harness tools</span><span class="item-desc">File, shell, web, goal, and agent tools.</span></td>
+              <td class="t-num col-tools">27</td>
+              <td class="t-num col-chars">5,197</td>
+              <td class="t-num">1,299</td>
+              <td class="t-share"><span class="share-num">4.8%</span><span class="share-track"><span style="width:4.8%"></span></span></td>
+            </tr>
+            <tr>
+              <td><span class="item-name">System prompt</span><span class="item-desc">Identity and tool guidance.</span></td>
+              <td class="t-num col-tools">—</td>
+              <td class="t-num col-chars">2,812</td>
+              <td class="t-num">703</td>
+              <td class="t-share"><span class="share-num">2.6%</span><span class="share-track"><span style="width:2.6%"></span></span></td>
+            </tr>
+            <tr>
+              <td><span class="item-name">MCP instructions</span><span class="item-desc">How to use the tool host.</span></td>
+              <td class="t-num col-tools">—</td>
+              <td class="t-num col-chars">2,138</td>
+              <td class="t-num">535</td>
+              <td class="t-share"><span class="share-num">2.0%</span><span class="share-track"><span style="width:2%"></span></span></td>
+            </tr>
+            <tr>
+              <td><span class="item-name">Tool loader</span><span class="item-desc">Loads deferred groups on demand.</span></td>
+              <td class="t-num col-tools">1</td>
+              <td class="t-num col-chars">700</td>
+              <td class="t-num">175</td>
+              <td class="t-share"><span class="share-num">0.7%</span><span class="share-track"><span style="width:0.7%"></span></span></td>
+            </tr>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td><span class="item-name">Total</span><span class="item-desc">82 app + 27 harness + 1 loader.</span></td>
+              <td class="t-num col-tools">110</td>
+              <td class="t-num col-chars">107,580</td>
+              <td class="t-num total-tokens">26,895</td>
+              <td class="t-share"><span class="share-num">100%</span><span class="share-track"><span style="width:100%"></span></span></td>
+            </tr>
+          </tfoot>
+        </table>
+        <p class="table-note">Lean JSON: name, description, and input schema. Titles and annotations are excluded. Percentages may not sum to 100 because of rounding.</p>
+
+        <p class="section-note"><strong>Seven groups are already deferred</strong> — workflow, monitor, schedule, findings, notebook, window, and browser. They are excluded here. Load everything and the prefix rises to <span class="num">34.3k</span> tokens.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="benchmark" aria-labelledby="benchmark-title">
+    <div class="wrap section-grid">
+      <div class="section-aside">
+        <span class="section-num">02</span>
+        <span class="section-kicker">Benchmark</span>
+      </div>
+      <div class="section-body">
+        <h2 class="section-title" id="benchmark-title">The default prefix is 3.7 times OpenCode's.</h2>
+        <p class="section-dek">Same method for both. Turn computer use off and the gap narrows to 1.6×; load every group and it widens to 4.7×. Claude Code is a public estimate, not measured here. Claude Desktop exposes no prompt, so it gets no number.</p>
+
+        <div class="bench">
+          <div class="bench-row bench-ref-row" aria-hidden="true">
+            <div></div>
+            <div class="bench-track"><span class="bench-ref-label">OpenCode 7.3k</span></div>
+            <div></div>
+          </div>
+          <div class="bench-row">
+            <div class="bench-label">Agentic Studio <span>all groups loaded</span></div>
+            <div class="bench-track"><span class="bench-bar bench-all" style="width:95.3%"></span></div>
+            <div class="bench-value">34.3k</div>
+          </div>
+          <div class="bench-row is-today">
+            <div class="bench-label">Agentic Studio <span>today</span></div>
+            <div class="bench-track"><span class="bench-bar bench-today" style="width:74.7%"></span></div>
+            <div class="bench-value">26.9k</div>
+          </div>
+          <div class="bench-row">
+            <div class="bench-label">Claude Code <span>public estimate</span></div>
+            <div class="bench-track"><span class="bench-range" style="left:41.7%;width:13.9%"></span></div>
+            <div class="bench-value">15–20k</div>
+          </div>
+          <div class="bench-row">
+            <div class="bench-label">Agentic Studio <span>computer use off</span></div>
+            <div class="bench-track"><span class="bench-bar bench-cuoff" style="width:32.2%"></span></div>
+            <div class="bench-value">11.6k</div>
+          </div>
+          <div class="bench-row">
+            <div class="bench-label">OpenCode 2.3.2 <span>measured</span></div>
+            <div class="bench-track"><span class="bench-bar bench-oc" style="width:20.3%"></span></div>
+            <div class="bench-value">7.3k</div>
+          </div>
+          <div class="bench-row is-target">
+            <div class="bench-label">Agentic Studio <span>target default</span></div>
+            <div class="bench-track"><span class="bench-bar bench-target" style="width:19.2%"></span></div>
+            <div class="bench-value">6.9k</div>
+          </div>
+        </div>
+        <div class="bench-note">
+          <span><strong>Today:</strong> 3.7× OpenCode.</span>
+          <span><strong>Target:</strong> 0.9×.</span>
+          <span>Target is the recommended configuration in section 04, not a shipped build.</span>
+        </div>
+        <p class="section-note"><strong>Why no Claude Desktop bar?</strong> It is a closed app. Its prompt and tool list are not exposed, so any number would be a guess. Claude Code is the closest public reference; its range varies by version, tools, and MCP servers.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="exposure" aria-labelledby="exposure-title">
+    <div class="wrap section-grid">
+      <div class="section-aside">
+        <span class="section-num">03</span>
+        <span class="section-kicker">Exposure</span>
+      </div>
+      <div class="section-body">
+        <h2 class="section-title" id="exposure-title">The prefix is paid in three currencies.</h2>
+        <p class="section-dek">Quota, context space, and compatibility. The first two shrink your budget. The third decides whether a model can run at all.</p>
+
+        <div class="exposure-grid">
+          <figure class="expo">
+            <div class="expo-kicker">Quota</div>
+            <div class="expo-number">2.69M</div>
+            <div class="expo-unit">input tokens per 100 turns</div>
+            <div class="expo-chart">
+              <div class="quota-row"><span class="quota-label">Today</span><span class="quota-track"><span class="quota-fill today" style="width:89.7%"></span></span><span class="quota-value">2.69M</span></div>
+              <div class="quota-row"><span class="quota-label">Target</span><span class="quota-track"><span class="quota-fill target" style="width:23%"></span></span><span class="quota-value">0.69M</span></div>
+            </div>
+            <figcaption class="expo-caption">100 turns at 26.9k per request. At the target, 0.69M. Free tiers meter input, so the prefix eats quota even when the model does nothing.</figcaption>
+          </figure>
+
+          <figure class="expo">
+            <div class="expo-kicker">Context space</div>
+            <div class="expo-number">21%</div>
+            <div class="expo-unit">of a 128k window</div>
+            <div class="expo-chart">
+              <div class="window-mini" role="img" aria-label="26.9 thousand tokens of a 128 thousand token window, 21 percent.">
+                <span class="prefix" style="width:21%">21%</span>
+                <span class="free"></span>
+              </div>
+              <div class="window-scale"><span>0</span><span>128k</span></div>
+            </div>
+            <figcaption class="expo-caption">Gone before your first message. With compaction reserve, the working room is roughly halved. At the target, the prefix is <strong>5.4%</strong>.</figcaption>
+          </figure>
+
+          <figure class="expo">
+            <div class="expo-kicker">Compatibility</div>
+            <div class="expo-number">0</div>
+            <div class="expo-unit">16k models that fit</div>
+            <div class="expo-chart">
+              <div class="over-frame" role="img" aria-label="26.9 thousand tokens against a 16 thousand token window; it does not fit.">
+                <span class="over-tag">26.9k</span>
+                <div class="over-fill"></div>
+              </div>
+              <div class="over-note">16k window · 10.9k over</div>
+            </div>
+            <figcaption class="expo-caption">The prefix is larger than the whole window. The request cannot start. At the target, a 16k model has <strong>9.1k</strong> left for work.</figcaption>
+          </figure>
+        </div>
+
+        <p class="section-note"><strong>Caching changes the price, not the space.</strong> A provider can cache the repeated prefix and charge less for it. The prefix still occupies the same room in the window. Both bills matter: money and context.</p>
+      </div>
+    </div>
+  </section>
+
+    <section class="section" id="remediation" aria-labelledby="remediation-title">
+    <div class="wrap section-grid">
+      <div class="section-aside">
+        <span class="section-num">04</span>
+        <span class="section-kicker">Remediation</span>
+      </div>
+      <div class="section-body">
+        <h2 class="section-title" id="remediation-title">Make the expensive feature opt-in. Then trim what remains.</h2>
+        <p class="section-dek">Ordered by savings per unit of risk. The first change recovers 15.3k tokens without removing any capability; it only stops loading computer use before permission exists.</p>
+
+        <div class="spotlight">
+          <div>
+            <div class="spot-kicker">01 / The big lever</div>
+            <h3 class="spot-title">Make computer use opt-in.</h3>
+            <div class="spot-saving">−15.3k<small>tokens per request</small></div>
+            <p class="spot-copy">Load the 41 computer-use tools only after the user grants screen or app access. Keep them one <span class="num">load_tools</span> call away. No capability is removed; the tools simply stop arriving before they can be used.</p>
+            <div class="spot-meta"><span>Effort <b>Small</b></span><span>Risk <b>Low</b></span><span>Test <b>Computer-use suite</b></span></div>
+          </div>
+          <div class="spot-chart">
+            <div class="ba-head"><span>Fixed prefix</span><span>Tokens</span></div>
+            <div class="ba-row"><span class="ba-label">Today</span><span class="ba-track"><span class="ba-fill ba-today" style="width:100%"></span></span><span class="ba-value">26.9k</span></div>
+            <div class="ba-row"><span class="ba-label">CU off</span><span class="ba-track"><span class="ba-fill ba-after" style="width:43.1%"></span></span><span class="ba-value">11.6k</span></div>
+            <div class="ba-note">−15.3k · −57%</div>
+          </div>
+        </div>
+
+        <table class="fix-table">
+          <thead>
+            <tr><th>#</th><th>Action</th><th>Effect</th><th>Effort</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="fix-rank">02</td>
+              <td class="fix-action"><strong>Trim the computer-use definitions</strong><span>Collapse mouse primitives, drop duplicate aliases, shorten descriptions. Target half of the 61k chars.</span></td>
+              <td class="fix-effect">−7.6k when on</td>
+              <td class="fix-effort">Medium</td>
+            </tr>
+            <tr>
+              <td class="fix-rank">03</td>
+              <td class="fix-action"><strong>Defer preview tools</strong><span>Load when the preview panel opens. The deferral system already exists for seven other groups.</span></td>
+              <td class="fix-effect">−2.7k</td>
+              <td class="fix-effort">Small</td>
+            </tr>
+            <tr>
+              <td class="fix-rank">04</td>
+              <td class="fix-action"><strong>Auto-narrow by context window</strong><span>Under 32k: core plus essentials. Under 16k: no computer use or preview. A policy, not a schema change.</span></td>
+              <td class="fix-effect">protects &lt;32k</td>
+              <td class="fix-effort">Small</td>
+            </tr>
+            <tr>
+              <td class="fix-rank">05</td>
+              <td class="fix-action"><strong>Trim turn, terminal, and prompt</strong><span>Halve the planner and terminal definitions; compress the prompt and MCP text. Test the guidance.</span></td>
+              <td class="fix-effect">−1.5k</td>
+              <td class="fix-effort">Medium</td>
+            </tr>
+            <tr>
+              <td class="fix-rank">06</td>
+              <td class="fix-action"><strong>Cache the stable prefix</strong><span>Keep tool order stable. DeepSeek off-peak cache hits are 50× cheaper than misses; the window still pays.</span></td>
+              <td class="fix-effect">50× cheaper hits</td>
+              <td class="fix-effort">Small</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <figure class="waterfall">
+          <div class="wf-head">
+            <span class="wf-kicker">Projected default</span>
+            <span class="wf-big">6.9k</span>
+            <span class="wf-delta">−74%</span>
+          </div>
+          <p class="wf-sub">Computer use off, preview deferred, turn and terminal trimmed, prompt and MCP compressed. The chart starts at today's 26.9k and subtracts each change.</p>
+          <div class="wf-plot" role="img" aria-label="Waterfall from 26.9 thousand tokens today to 6.9 thousand after changes: computer use off minus 15.3 thousand, preview deferred minus 2.7 thousand, turn and terminal trims minus 1.5 thousand, prompt compression minus 0.5 thousand.">
+            <div class="wf-axis" aria-hidden="true">
+              <span style="bottom:0%">0</span>
+              <span style="bottom:33.3%">10k</span>
+              <span style="bottom:66.7%">20k</span>
+              <span style="bottom:100%">30k</span>
+            </div>
+            <div class="wf-area">
+              <div class="wf-grid" aria-hidden="true">
+                <i style="bottom:0%"></i>
+                <i style="bottom:33.3%"></i>
+                <i style="bottom:66.7%"></i>
+                <i style="bottom:100%"></i>
+              </div>
+              <div class="wf-cols">
+                <div class="wf-col"><div class="wf-track" style="--bottom:0%;--height:89.7%"><span class="wf-value">26.9k</span><div class="wf-bar wf-start"></div></div><span class="wf-label">Today</span></div>
+                <div class="wf-col"><div class="wf-track" style="--bottom:38.7%;--height:51%"><span class="wf-value">−15.3k</span><div class="wf-bar wf-save"></div></div><span class="wf-label">CU off</span></div>
+                <div class="wf-col"><div class="wf-track" style="--bottom:29.7%;--height:9%"><span class="wf-value">−2.7k</span><div class="wf-bar wf-save"></div></div><span class="wf-label">Preview</span></div>
+                <div class="wf-col"><div class="wf-track" style="--bottom:24.7%;--height:5%"><span class="wf-value">−1.5k</span><div class="wf-bar wf-save"></div></div><span class="wf-label">Trims</span></div>
+                <div class="wf-col"><div class="wf-track" style="--bottom:23%;--height:1.7%"><span class="wf-value">−0.5k</span><div class="wf-bar wf-save"></div></div><span class="wf-label">Prompt</span></div>
+                <div class="wf-col"><div class="wf-track" style="--bottom:0%;--height:23%"><span class="wf-value">6.9k</span><div class="wf-bar wf-target"></div></div><span class="wf-label">Target</span></div>
+              </div>
+            </div>
+          </div>
+          <figcaption class="wf-caption"><strong>With computer use on and trimmed: 14.6k.</strong> Savings are targets, not shipped results. The opt-in and deferral numbers are bounded by measured bytes; the trim targets assume a 50% reduction.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="worksheet" aria-labelledby="worksheet-title">
+    <div class="wrap section-grid">
+      <div class="section-aside">
+        <span class="section-num">05</span>
+        <span class="section-kicker">Worksheet</span>
+      </div>
+      <div class="section-body">
+        <h2 class="section-title" id="worksheet-title">Move the levers.</h2>
+        <p class="section-dek">The estimate uses the measured byte counts and the same chars ÷ 4 rule as the Context card. Pick a preset or set each lever. The number updates live.</p>
+
+        <div class="worksheet">
+          <div class="ws-controls">
+            <div class="preset-row" role="group" aria-label="Presets">
+              <button type="button" class="preset" data-preset="today" aria-pressed="true">Today</button>
+              <button type="button" class="preset" data-preset="recommended" aria-pressed="false">Recommended</button>
+              <button type="button" class="preset" data-preset="cu" aria-pressed="false">CU on</button>
+              <button type="button" class="preset" data-preset="small" aria-pressed="false">16k model</button>
+            </div>
+            <form id="sim-form">
+              <fieldset class="control-group">
+                <legend>Computer use</legend>
+                <div class="seg-row">
+                  <label class="seg"><input type="radio" name="cu" value="full" checked><span>Full <b>15.3k</b></span></label>
+                  <label class="seg"><input type="radio" name="cu" value="trimmed"><span>Trimmed <b>7.6k</b></span></label>
+                  <label class="seg"><input type="radio" name="cu" value="off"><span>Off <b>0</b></span></label>
+                </div>
+              </fieldset>
+              <fieldset class="control-group">
+                <legend>Preview tools</legend>
+                <label class="check"><input type="checkbox" id="defer-preview"><span><strong>Defer until the preview opens</strong><small>−2.7k. The seven-group deferral system already exists.</small></span></label>
+              </fieldset>
+              <fieldset class="control-group">
+                <legend>Turn + terminal</legend>
+                <label class="check"><input type="checkbox" id="trim-defs"><span><strong>Trim definitions by half</strong><small>−1.5k. Shorter planner and terminal schemas.</small></span></label>
+              </fieldset>
+              <fieldset class="control-group">
+                <legend>Prompt + MCP</legend>
+                <label class="check"><input type="checkbox" id="compress-prompt"><span><strong>Compress instructions</strong><small>−0.5k. Shorter system prompt and MCP text.</small></span></label>
+              </fieldset>
+              <fieldset class="control-group">
+                <legend>Context window</legend>
+                <div class="seg-row">
+                  <label class="seg"><input type="radio" name="window" value="1m" checked><span>1M</span></label>
+                  <label class="seg"><input type="radio" name="window" value="128k"><span>128k</span></label>
+                  <label class="seg"><input type="radio" name="window" value="16k"><span>16k</span></label>
+                </div>
+              </fieldset>
+            </form>
+          </div>
+
+          <div class="ws-result" aria-labelledby="result-title">
+            <div class="ws-result-head"><span id="result-title">Fixed prefix</span><span class="live-tag">Live estimate</span></div>
+            <div class="result-number" id="prefix-value"><span id="prefix-number">26.9k</span><span class="unit">tokens</span></div>
+            <div class="result-delta" id="prefix-delta">Today</div>
+            <div class="window-bar" id="window-bar" role="img" aria-label="Prefix 26.9 thousand tokens of a 1 million token window.">
+              <div class="window-fill" id="window-fill" style="width:2.7%"></div>
+            </div>
+            <div class="window-meta"><span id="window-label">26.9k of 1M · 2.7%</span><span id="window-free">973.1k free</span></div>
+            <dl class="result-stats">
+              <div><dt>Share of window</dt><dd id="stat-share">2.7%</dd></div>
+              <div><dt>Free for work</dt><dd id="stat-free">973.1k</dd></div>
+              <div><dt>Input / 100 turns</dt><dd id="stat-turns">2.69M</dd></div>
+              <div><dt>vs OpenCode</dt><dd id="stat-ratio">3.7×</dd></div>
+            </dl>
+            <p class="result-verdict" id="result-verdict"><strong>Fits easily.</strong> But it is 3.7× OpenCode's prefix.</p>
+            <div class="mini-breakdown" id="mini-breakdown"><span>Computer use <b>15.3k</b></span><span>Preview <b>2.7k</b></span><span>Everything else <b>8.9k</b></span></div>
+            <p class="sr-only" id="sim-status" aria-live="polite"></p>
+          </div>
+        </div>
+
+        <p class="section-note"><strong>The estimate is a planning number, not a bill.</strong> Real tokenizers may read 10–25% higher than chars ÷ 4. The comparison ratios use the same method, so the shape of the problem holds.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section notes" id="notes" aria-labelledby="notes-title">
+    <div class="wrap notes-grid">
+      <div>
+        <div class="section-kicker">Notes</div>
+        <h2 class="notes-title" id="notes-title">What the numbers assume.</h2>
+      </div>
+      <ol class="note-list">
+        <li><strong>Measurement.</strong> Agentic Studio 0.2.187, DeepSeek Flash, 03 Dec 2026. App tool schemas measured from the modules; core tools and prompt from the harness probe. OpenCode v2.3.2 captured with a local mock provider.</li>
+        <li><strong>Token estimate.</strong> UTF-8 bytes ÷ 4. The Context card uses the same rule. Real tokenizers typically read 10–25% higher. Every comparison uses the same method.</li>
+        <li><strong>Scope.</strong> Default DeepSeek profile: 82 app tools and 27 harness tools. Seven deferred groups are excluded. All groups loaded is 34.3k.</li>
+        <li><strong>Claude Code.</strong> The 15–20k range is a public estimate, not measured here. Claude Desktop does not expose its prompt or tool list, so it has no number.</li>
+        <li><strong>Savings.</strong> Targets, not shipped changes. The opt-in and deferral numbers are bounded by measured bytes; the trim targets assume a 50% reduction.</li>
+        <li><strong>Caching.</strong> DeepSeek off-peak input: ¥0.02 per million on a cache hit, ¥1 per million on a miss. Caching cuts the price of the repeated prefix; it does not free window space.</li>
+        <li><strong>Scope of the claim.</strong> This is a planning estimate for the 0.2.187 build, not a billing guarantee. Provider tokenizers, tool selection, and session state will move the real number.</li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div class="footer-brand">Agentic Studio · Context Statement</div>
+      <div class="footer-meta">03 Dec 2026 · Build 0.2.187</div>
+    </div>
+    <p class="footer-note">Prepared from measured bytes. Not a shipped guarantee. <a href="https://github.com/patil-shubham-dev/AgenticStudio" target="_blank" rel="noopener noreferrer">github.com/patil-shubham-dev/AgenticStudio</a></p>
+  </div>
+</footer>
+<script>
+(() => {
+  "use strict";
+
+  const CHARS = {
+    cu: 61186,
+    preview: 10929,
+    turn: 7090,
+    terminal: 4592,
+    other: 12936,
+    core: 5197,
+    prompt: 2812,
+    mcp: 2138,
+    loader: 700
+  };
+  const TOTAL_TOKENS = 26895;
+  const OPENCODE_TOKENS = 7286;
+  const WINDOWS = { "1m": 1000000, "128k": 128000, "16k": 16000 };
+  const WINDOW_LABELS = { "1m": "1M", "128k": "128k", "16k": "16k" };
+  const PRESETS = {
+    today: { cu: "full", preview: false, trim: false, prompt: false, window: "1m" },
+    recommended: { cu: "off", preview: true, trim: true, prompt: true, window: "1m" },
+    cu: { cu: "trimmed", preview: true, trim: true, prompt: true, window: "1m" },
+    small: { cu: "off", preview: true, trim: true, prompt: true, window: "16k" }
+  };
+
+  const els = {
+    form: document.getElementById("sim-form"),
+    number: document.getElementById("prefix-value"),
+    prefixNumber: document.getElementById("prefix-number"),
+    delta: document.getElementById("prefix-delta"),
+    bar: document.getElementById("window-bar"),
+    fill: document.getElementById("window-fill"),
+    windowLabel: document.getElementById("window-label"),
+    windowFree: document.getElementById("window-free"),
+    share: document.getElementById("stat-share"),
+    free: document.getElementById("stat-free"),
+    turns: document.getElementById("stat-turns"),
+    ratio: document.getElementById("stat-ratio"),
+    verdict: document.getElementById("result-verdict"),
+    mini: document.getElementById("mini-breakdown"),
+    status: document.getElementById("sim-status"),
+    preview: document.getElementById("defer-preview"),
+    trim: document.getElementById("trim-defs"),
+    prompt: document.getElementById("compress-prompt"),
+    presets: Array.from(document.querySelectorAll(".preset")),
+    cuRadios: Array.from(document.querySelectorAll('input[name="cu"]')),
+    windowRadios: Array.from(document.querySelectorAll('input[name="window"]'))
+  };
+
+  let activePreset = "today";
+
+  function fmtK(n) {
+    if (n >= 1000000) return (n / 1000000).toFixed(2).replace(/\.?0+$/, "") + "M";
+    if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+    return String(n);
+  }
+
+  function fmtFull(n) {
+    return n.toLocaleString("en-US");
+  }
+
+  function fmtShare(share) {
+    if (share > 100) return ">100%";
+    return share.toFixed(1) + "%";
+  }
+
+  function fmtTurns(tokens) {
+    return (tokens * 100 / 1000000).toFixed(2).replace(/\.?0+$/, "") + "M";
+  }
+
+  function readState() {
+    const cu = document.querySelector('input[name="cu"]:checked');
+    const win = document.querySelector('input[name="window"]:checked');
+    return {
+      cu: cu ? cu.value : "full",
+      preview: els.preview.checked,
+      trim: els.trim.checked,
+      prompt: els.prompt.checked,
+      window: win ? win.value : "1m"
+    };
+  }
+
+  function compute(state) {
+    const cuChars = state.cu === "full" ? CHARS.cu : state.cu === "trimmed" ? CHARS.cu / 2 : 0;
+    const previewChars = state.preview ? 0 : CHARS.preview;
+    const turnChars = state.trim ? CHARS.turn / 2 : CHARS.turn;
+    const termChars = state.trim ? CHARS.terminal / 2 : CHARS.terminal;
+    const promptChars = state.prompt ? 1812 + 1138 : CHARS.prompt + CHARS.mcp;
+    const chars = cuChars + previewChars + turnChars + termChars + CHARS.other + CHARS.core + promptChars + CHARS.loader;
+    const tokens = Math.round(chars / 4);
+    return {
+      chars: chars,
+      tokens: tokens,
+      cuTokens: Math.round(cuChars / 4),
+      previewTokens: Math.round(previewChars / 4),
+      restTokens: Math.round((chars - cuChars - previewChars) / 4)
+    };
+  }
+
+  function verdictFor(tokens, windowSize, share, ratioText, windowLabel) {
+    const size = fmtK(tokens);
+    let html;
+    let plain;
+    if (tokens > windowSize) {
+      html = "<strong>Does not fit.</strong> " + size + " is larger than the " + windowLabel + " window.";
+      plain = "Does not fit. " + size + " is larger than the " + windowLabel + " window.";
+    } else if (share >= 50) {
+      html = "<strong>More than half the window is gone.</strong> The prefix is " + size + " of " + windowLabel + ".";
+      plain = "More than half the window is gone. The prefix is " + size + " of " + windowLabel + ".";
+    } else if (share >= 30) {
+      html = "<strong>Nearly half the window is gone.</strong> The prefix is " + size + " of " + windowLabel + ".";
+      plain = "Nearly half the window is gone. The prefix is " + size + " of " + windowLabel + ".";
+    } else if (share >= 20) {
+      html = "<strong>A fifth of the window is gone.</strong> The prefix is " + size + " of " + windowLabel + ".";
+      plain = "A fifth of the window is gone. The prefix is " + size + " of " + windowLabel + ".";
+    } else if (share >= 10) {
+      html = "<strong>Workable, but heavy.</strong> The prefix is " + size + " of " + windowLabel + ".";
+      plain = "Workable, but heavy. The prefix is " + size + " of " + windowLabel + ".";
+    } else {
+      html = "<strong>Fits easily.</strong> The prefix is " + size + " of " + windowLabel + ".";
+      plain = "Fits easily. The prefix is " + size + " of " + windowLabel + ".";
+    }
+    const tail = " That is " + ratioText + " OpenCode's 7.3k prefix.";
+    return { html: html + tail, plain: plain + tail };
+  }
+
+  function syncPresetButtons() {
+    els.presets.forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.preset === activePreset));
+    });
+  }
+
+  function render() {
+    const state = readState();
+    const result = compute(state);
+    const windowSize = WINDOWS[state.window];
+    const windowLabel = WINDOW_LABELS[state.window];
+    const share = result.tokens / windowSize * 100;
+    const free = windowSize - result.tokens;
+    const ratio = result.tokens / OPENCODE_TOKENS;
+    const ratioText = ratio.toFixed(1).replace(/\.0$/, "") + "×";
+    const stateClass = result.tokens > 20000 ? "high" : result.tokens > 10000 ? "mid" : "low";
+    const verdict = verdictFor(result.tokens, windowSize, share, ratioText, windowLabel);
+    const diff = TOTAL_TOKENS - result.tokens;
+
+    els.prefixNumber.textContent = fmtK(result.tokens);
+    els.number.className = "result-number " + stateClass;
+    els.delta.textContent = diff > 0 ? "−" + fmtK(diff) + " vs today" : "Today";
+    els.delta.style.color = diff > 0 ? "var(--green)" : "var(--muted)";
+
+    els.fill.className = "window-fill " + stateClass;
+    els.fill.style.width = Math.min(100, share) + "%";
+    els.bar.classList.toggle("over", share > 100);
+    els.bar.setAttribute("aria-label", "Fixed prefix " + fmtFull(result.tokens) + " tokens of a " + fmtFull(windowSize) + " token window.");
+
+    els.windowLabel.textContent = fmtK(result.tokens) + " of " + windowLabel + " · " + (share > 100 ? "over" : fmtShare(share));
+    els.windowFree.textContent = free < 0 ? "Does not fit" : fmtK(free) + " free";
+    els.windowFree.classList.toggle("over-label", free < 0);
+
+    els.share.textContent = fmtShare(share);
+    els.free.textContent = free < 0 ? "—" : fmtK(free);
+    els.turns.textContent = fmtTurns(result.tokens);
+    els.ratio.textContent = ratioText;
+    els.verdict.innerHTML = verdict.html;
+    els.mini.innerHTML =
+      "<span>Computer use <b>" + fmtK(result.cuTokens) + "</b></span>" +
+      "<span>Preview <b>" + fmtK(result.previewTokens) + "</b></span>" +
+      "<span>Everything else <b>" + fmtK(result.restTokens) + "</b></span>";
+    els.status.textContent = "Fixed prefix " + fmtFull(result.tokens) + " tokens. " + verdict.plain;
+  }
+
+  function applyPreset(name) {
+    const preset = PRESETS[name];
+    if (!preset) return;
+    const cuRadio = document.querySelector('input[name="cu"][value="' + preset.cu + '"]');
+    const windowRadio = document.querySelector('input[name="window"][value="' + preset.window + '"]');
+    if (cuRadio) cuRadio.checked = true;
+    if (windowRadio) windowRadio.checked = true;
+    els.preview.checked = preset.preview;
+    els.trim.checked = preset.trim;
+    els.prompt.checked = preset.prompt;
+    activePreset = name;
+    syncPresetButtons();
+    render();
+  }
+
+  els.cuRadios.forEach((radio) => {
+    radio.addEventListener("change", () => {
+      activePreset = null;
+      syncPresetButtons();
+      render();
+    });
+  });
+  els.windowRadios.forEach((radio) => {
+    radio.addEventListener("change", () => {
+      activePreset = null;
+      syncPresetButtons();
+      render();
+    });
+  });
+  [els.preview, els.trim, els.prompt].forEach((input) => {
+    input.addEventListener("change", () => {
+      activePreset = null;
+      syncPresetButtons();
+      render();
+    });
+  });
+  els.presets.forEach((button) => {
+    button.addEventListener("click", () => applyPreset(button.dataset.preset));
+  });
+  els.form.addEventListener("submit", (event) => event.preventDefault());
+
+  const params = new URLSearchParams(window.location.search);
+  const presetParam = params.get("preset");
+  if (presetParam && PRESETS[presetParam]) {
+    applyPreset(presetParam);
+  }
+  const windowParam = params.get("window");
+  if (windowParam && WINDOWS[windowParam]) {
+    const windowRadio = document.querySelector('input[name="window"][value="' + windowParam + '"]');
+    if (windowRadio) windowRadio.checked = true;
+    activePreset = null;
+    syncPresetButtons();
+    render();
+  } else if (!presetParam || !PRESETS[presetParam]) {
+    render();
+  }
+
+  const scrollParam = params.get("scroll");
+  if (scrollParam) {
+    const target = document.getElementById(scrollParam);
+    if (target) {
+      const top = target.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo({ top: top, behavior: "instant" });
+    }
+  }
+})();
+</script>
+</body>
+</html>

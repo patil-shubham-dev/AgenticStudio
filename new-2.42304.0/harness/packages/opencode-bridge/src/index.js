@@ -33,6 +33,7 @@ import { freeTierActive } from './flavor.js'
 import { MIMO_TOP_RUN, Projector, actorErrorLine, actorThreadId, errorInfoOf, execSubParts, isDefaultTitle, isExecScript, mcpServerOf, messageSliceQuery, parseActorThreadId, planOf, taskPlanOf, tokenBreakdown, addBreakdown, emptyBreakdown, toolItem, turnDiff } from './projection.js'
 import { afterPlanState, agentFor, allowedExternalDirs, applyPermissionParams, configRules, decide, defaultPermission, grantScopeChanged, isReadOnlyMode, isSessionDecision, neverAsks, replyFor, sandboxPolicy, sessionGrant, sessionRules, wildcardMatch } from './policy.js'
 import { denyRules, mcpConfigSelection, mcpToolName, mergeToolSelections, toolSelectionOf, toolsListResponse } from './tools.js'
+import { detectInteractionMode, interactionInstruction, interactionRules } from './interaction-mode.js'
 import { McpToolCache } from './mcp-tools.js'
 import { PLUGIN_FILE } from './plugin.js'
 import { OAuthCallbacks, callbackOf } from './oauth-callback.js'
@@ -45,6 +46,23 @@ const seconds = (ms) => Math.floor(ms / 1000)
 const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const USER_MESSAGE_TIMEOUT_MS = 20000
+
+/**
+ * Compare workspace paths the way the host filesystem does.
+ * OpenCode may return a normalized path while the app keeps the path selected
+ * by the user; on Windows those strings can differ in slash direction or case
+ * while still referring to the same workspace.
+ */
+export function workspacePathEqual(left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string' || !left || !right) return false
+  try {
+    const a = path.normalize(path.resolve(left))
+    const b = path.normalize(path.resolve(right))
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+  } catch {
+    return left === right
+  }
+}
 // OpenCode's global session list (/experimental/session) is paged: x-next-cursor holds the last
 // session's time.updated, and ?cursor= asks for the sessions updated before it.
 const SESSION_PAGE = 1000
@@ -450,8 +468,8 @@ export class Bridge {
 
   /** The root thread currently running a turn in the folder: the session a client-mcp tool call acts for. */
   activeRootIn(directory) {
-    for (const thread of this.threads.values()) if (thread.cwd === directory && (thread.busy || thread.activeTurn)) return thread.rootThread.id
-    for (const child of this.children.values()) if (child.cwd === directory && (child.busy || child.activeTurn)) return child.rootThread.id
+    for (const thread of this.threads.values()) if (workspacePathEqual(thread.cwd, directory) && (thread.busy || thread.activeTurn || thread.startingTurn)) return thread.rootThread.id
+    for (const child of this.children.values()) if (workspacePathEqual(child.cwd, directory) && (child.busy || child.activeTurn || child.startingTurn)) return child.rootThread.id
     return null
   }
 
@@ -3159,6 +3177,9 @@ export class LiveThread {
     this.lastActivity = meta.lastActivity ?? null
     this.closed = false
     this.appliedRules = null
+    // Inferred only from the active user turn. It narrows generic execution
+    // tools when the request explicitly targets native browser/desktop control.
+    this.interactionMode = null
     this.nickname = root ? (info.title ?? '').replace(/\s*\(@[^)]*\)\s*$/, '') || null : null
   }
 
@@ -3448,7 +3469,7 @@ export class LiveThread {
     // Plain chat runs no tools at all: one deny-all ruleset whatever the mode, tool selection or user config says.
     // On 2.x rulesToV2 turns it into asks and onPermission refuses each one, so the session still never asks a person.
     if (this.bridge.plainChat) return [{ permission: '*', pattern: '*', action: 'deny' }]
-    const deny = [...denyRules(root.tools, this.bridge.flavor), ...this.bridge.disabledSkills().map((name) => ({ permission: 'skill', pattern: name, action: 'deny' }))]
+    const deny = [...denyRules(root.tools, this.bridge.flavor), ...interactionRules(root.interactionMode), ...this.bridge.disabledSkills().map((name) => ({ permission: 'skill', pattern: name, action: 'deny' }))]
     const flavor = this.bridge.flavor
     // MiMo's own `workflow` tool only when Dynamic workflows run on its engine (Permission.disabled drops a `*` deny).
     if (flavor.id === 'mimo' && root.dynamicWorkflows !== true) deny.push({ permission: 'workflow', pattern: '*', action: 'deny' })
@@ -3517,6 +3538,8 @@ export class LiveThread {
       // A sub-agent gets the root's custom prompt too, so no built-in prose reaches it either.
       root: root.id, cwd: this.cwd, systemPrompt: root.custom?.systemPrompt ?? null, instructions: this.root ? null : instructions,
       modelParams: root.custom?.modelParams ?? null, sandbox: sandboxPolicy(root.permission, { cwd: root.cwd, tmp: this.bridge.tmpRoots }), editGuard,
+      interactionMode: root.interactionMode ?? null,
+      ...(interactionInstruction(root.interactionMode) ? { interactionInstruction: interactionInstruction(root.interactionMode) } : {}),
       // OpenClaude Desktop's tools: the plugin names the app thread (the root, for a sub-agent) on each call of one of them.
       ...(this.bridge.appTools ? { appTools: { prefix: appToolsPrefix(this.bridge.appTools), session: root.id } } : {}),
     }
@@ -3683,6 +3706,7 @@ export class LiveThread {
   }
 
   async beginTurn(params) {
+    this.interactionMode = detectInteractionMode(params.input)
     await this.applyParams(params)
     // Picks up edits of the user's own permission config since the last turn (PATCHed only when the rules changed).
     await this.applyRules().catch((error) => this.bridge.log(`rules ${this.id}: ${error?.message}`))
@@ -4411,6 +4435,13 @@ export class LiveThread {
       if (item.type === 'exitedReviewMode' || item.type === 'contextCompaction' || state?.started) this.emitItem(active.id, item, { done: true })
     }
     this.activeTurn = null
+    // The routing boundary belongs to one user turn. Clear it before the next
+    // prompt so a later coding request is not accidentally denied shell tools.
+    if (this.interactionMode) {
+      this.interactionMode = null
+      this.writeRuntime()
+      void this.refreshRules().catch((error) => this.bridge.log(`interaction rules ${this.id}: ${error?.message ?? error}`))
+    }
     this.interrupted = false
     this.forceStatus = null
     this.turnError = null

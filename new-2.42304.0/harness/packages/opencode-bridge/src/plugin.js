@@ -84,6 +84,8 @@ function paramsFor(table, model) {
   return undefined
 }
 
+const INTERACTION_BLOCKED = new Set(["execute", "bash", "shell", "terminal", "run_command", "computer"])
+
 const EDIT_TOOLS = new Set(["edit", "write", "apply_patch", "patch", "multiedit", "notebook_edit"])
 // The files an edit tool call would change (absolute); an apply_patch names them in its headers.
 function editTargets(args, cwd) {
@@ -119,6 +121,7 @@ export const CodeDesktop = async () => ({
       output.system.splice(0, output.system.length, interpolate(config.systemPrompt, vars))
     }
     if (config && typeof config.instructions === "string" && config.instructions) output.system.push(config.instructions)
+    if (config && typeof config.interactionInstruction === "string" && config.interactionInstruction) output.system.push(config.interactionInstruction)
     if (id) {
       const previous = (() => { try { return JSON.parse(fs.readFileSync(file("prompts", id), "utf8")) } catch { return {} } })()
       write("prompts", id, { ...previous, at: Date.now(), model: input.model ? (input.model.providerID || "") + "/" + (input.model.id || "") : null, default: before, final: output.system.slice(), custom: Boolean(config && config.systemPrompt) })
@@ -138,6 +141,13 @@ export const CodeDesktop = async () => ({
     if (typeof params.maxTokens === "number") output.maxOutputTokens = params.maxTokens
   },
   "tool.execute.before": async (input, output) => {
+    const config = read(input && input.sessionID)
+    const mode = config && (config.interactionMode === "browser" || config.interactionMode === "computer") ? config.interactionMode : null
+    if (mode && input && typeof input.tool === "string" && INTERACTION_BLOCKED.has(input.tool.toLowerCase())) {
+      output.cancel = true
+      output.cancelReason = "This is a " + mode + " task. Use Agentic Studio's native " + (mode === "browser" ? "Preview browser" : "Windows Computer Use") + " tools instead of " + input.tool + "."
+      return
+    }
     // OpenClaude Desktop's own tools (one server for every session): the call names its app thread, an argument the
     // server strips. A session without it (a side question) names none, and the app refuses the call.
     if (input && output && typeof input.tool === "string" && output.args && typeof output.args === "object") {
@@ -148,7 +158,6 @@ export const CodeDesktop = async () => ({
       }
     }
     if (!input || !EDIT_TOOLS.has(input.tool) || !output) return
-    const config = read(input.sessionID)
     const guard = config && config.editGuard
     if (!guard) return
     const targets = editTargets(output.args, guard.cwd || config.cwd)

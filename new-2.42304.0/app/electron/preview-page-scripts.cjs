@@ -9,7 +9,7 @@ function readPageScript({ filter = "all", maxChars = 50000 } = {}) {
   const interactiveOnly = ${JSON.stringify(filter === "interactive")};
   const maxChars = ${Number(maxChars) > 0 ? Math.min(Number(maxChars), 200000) : 50000};
   const refs = window.__codeDesktopRefs = new Map();
-  let next = 0, size = 0, truncated = false;
+  let next = 0, size = 0, truncated = false, shadowRoots = 0, canvases = 0, virtualized = 0;
   const lines = [];
   const clean = (value) => String(value || "").replace(/\\s+/g, " ").trim();
   const ROLES = { BUTTON: "button", SELECT: "combobox", TEXTAREA: "textbox", H1: "heading", H2: "heading", H3: "heading", H4: "heading", H5: "heading", H6: "heading",
@@ -41,7 +41,11 @@ function readPageScript({ filter = "all", maxChars = 50000 } = {}) {
     let value = el.getAttribute("aria-label");
     if (clean(value)) return clean(value);
     const labelledBy = el.getAttribute("aria-labelledby");
-    if (labelledBy) { value = labelledBy.split(/\\s+/).map((id) => document.getElementById(id)?.innerText || "").join(" "); if (clean(value)) return clean(value); }
+    if (labelledBy) {
+      const root = typeof el.getRootNode === "function" ? el.getRootNode() : null;
+      value = labelledBy.split(/\\s+/).map((id) => (root && typeof root.getElementById === "function" ? root.getElementById(id) : document.getElementById(id))?.innerText || "").join(" ");
+      if (clean(value)) return clean(value);
+    }
     if (el.labels && el.labels.length) { value = [...el.labels].map((label) => label.innerText).join(" "); if (clean(value)) return clean(value); }
     value = el.getAttribute("alt") || el.getAttribute("title") || el.getAttribute("placeholder");
     if (clean(value)) return clean(value);
@@ -55,12 +59,17 @@ function readPageScript({ filter = "all", maxChars = 50000 } = {}) {
     lines.push(text);
     size += text.length + 1;
   }
+  const SENSITIVE_FIELD = /password|passcode|one[-_ ]?time|otp|totp|token|secret|api[-_ ]?key|recovery|security[-_ ]?code|cvv|cvc|cvc2|card[-_ ]?number|credit[-_ ]?card|cardholder|expir(?:y|ation)|cc-[a-z]+|ssn|social[-_ ]?security|iban|routing[-_ ]?number|account[-_ ]?number|\\bpin\\b|current[-_ ]?password|new[-_ ]?password/;
+  function fieldIsSensitive(el) {
+    const labelText = el.labels && el.labels.length ? [...el.labels].map((label) => label.innerText || label.textContent || "").join(" ") : "";
+    return SENSITIVE_FIELD.test([el.getAttribute("type"), el.getAttribute("name"), el.id, el.getAttribute("autocomplete"), el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), labelText].filter(Boolean).join(" ").toLowerCase());
+  }
   function details(el, role) {
     const parts = [];
     if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
       const type = (el.getAttribute("type") || "").toLowerCase();
       if (role === "checkbox" || role === "radio") parts.push(el.checked ? "checked" : "unchecked");
-      else if (type === "password") parts.push(el.value ? 'value="••••"' : 'value=""');
+      else if (type === "password" || fieldIsSensitive(el)) parts.push(el.value ? 'value="[redacted]"' : 'value=""');
       else parts.push('value="' + clean(el.value).slice(0, 200) + '"');
     }
     if (el.tagName === "SELECT") parts.push('value="' + clean(el.selectedOptions?.[0]?.text) + '"');
@@ -85,6 +94,14 @@ function readPageScript({ filter = "all", maxChars = 50000 } = {}) {
     if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD"].includes(tag)) return;
     if (tag === "SVG" && !el.getAttribute("aria-label")) return;
     if (!visible(el)) return;
+    if (tag === "CANVAS") canvases += 1;
+    if (el.shadowRoot) shadowRoots += 1;
+    if (el.children.length > 2) {
+      const style = getComputedStyle(el);
+      const virtualClass = /virtual/i.test((el.getAttribute("class") || "") + " " + (el.id || ""));
+      const virtualScroll = el.scrollHeight > el.clientHeight * 1.5 && el.clientHeight > 0 && /(auto|scroll|overlay)/.test(style.overflowY);
+      if (virtualClass || virtualScroll) virtualized += 1;
+    }
     const role = roleOf(el);
     const tabbable = el.hasAttribute("tabindex") && el.tabIndex >= 0;
     const isInteractive = Boolean((role && INTERACTIVE.has(role)) || el.hasAttribute("onclick") || tabbable);
@@ -106,7 +123,11 @@ function readPageScript({ filter = "all", maxChars = 50000 } = {}) {
     for (const child of children) walk(child, childDepth);
   }
   if (document.body) walk(document.body, 0);
-  return { text: lines.join("\\n"), truncated, refs: next, title: document.title, url: location.href };
+  const notes = [];
+  if (canvases > 0) notes.push(canvases + " visible canvas element(s): their contents are not in the accessibility outline; use screenshot to inspect them.");
+  if (virtualized > 0) notes.push(virtualized + " scrollable or virtualized container(s) detected: only rendered items are listed; scroll and read again for more.");
+  if (shadowRoots > 0) notes.push(shadowRoots + " open shadow root(s) traversed.");
+  return { text: lines.join("\\n"), truncated, refs: next, title: document.title, url: location.href, shadowRoots, canvases, virtualized, notes };
 })()`;
 }
 
@@ -115,9 +136,19 @@ function readPageScript({ filter = "all", maxChars = 50000 } = {}) {
 function locateScript({ ref = null, selector = null, focus = false } = {}) {
   return `(() => {
   const ref = ${JSON.stringify(ref)}, selector = ${JSON.stringify(selector)};
+  const clean = (value) => String(value == null ? "" : value).replace(/\\s+/g, " ").trim();
+  const queryDeep = (root, needle) => {
+    let direct = null;
+    try { direct = root.querySelector(needle); } catch (error) { throw error; }
+    if (direct) return direct;
+    let nodes = [];
+    try { nodes = root.querySelectorAll("*"); } catch { return null; }
+    for (const node of nodes) if (node.shadowRoot) { const inner = queryDeep(node.shadowRoot, needle); if (inner) return inner; }
+    return null;
+  };
   let el = null;
   if (ref) { el = window.__codeDesktopRefs?.get(ref)?.deref() ?? null; if (!el || !el.isConnected) return { error: "No element " + ref + " on this page. Read the page again (read_page) to get fresh refs." }; }
-  else if (selector) { try { el = document.querySelector(selector); } catch (error) { return { error: "Invalid selector: " + error.message }; } if (!el) return { error: "No element matches " + selector }; }
+  else if (selector) { try { el = queryDeep(document, selector); } catch (error) { return { error: "Invalid selector: " + error.message }; } if (!el) return { error: "No element matches " + selector }; }
   else return { error: "Name an element: a ref from read_page or a CSS selector." };
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const rect = el.getBoundingClientRect();
@@ -126,14 +157,31 @@ function locateScript({ ref = null, selector = null, focus = false } = {}) {
   const viewport = window.visualViewport;
   const scale = viewport ? viewport.scale : 1, left = viewport ? viewport.offsetLeft : 0, top = viewport ? viewport.offsetTop : 0;
   const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
-  return { x: (cx - left) * scale, y: (cy - top) * scale, cssX: cx, cssY: cy, tag: el.tagName.toLowerCase(), label: (el.getAttribute("aria-label") || el.innerText || el.value || "").replace(/\\s+/g, " ").trim().slice(0, 80) };
+  const form = el.form || (typeof el.closest === "function" ? el.closest("form") : null);
+  let dialog = null;
+  try { dialog = typeof el.closest === "function" ? el.closest('[role="dialog"],[role="alertdialog"],[aria-modal="true"],dialog') : null; } catch { dialog = null; }
+  const label = clean(el.getAttribute("aria-label") || el.innerText || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("name") || "").slice(0, 80);
+  const SENSITIVE_FIELD = /password|passcode|one[-_ ]?time|otp|totp|token|secret|api[-_ ]?key|recovery|security[-_ ]?code|cvv|cvc|cvc2|card[-_ ]?number|credit[-_ ]?card|cardholder|expir(?:y|ation)|cc-[a-z]+|ssn|social[-_ ]?security|iban|routing[-_ ]?number|account[-_ ]?number|\\bpin\\b|current[-_ ]?password|new[-_ ]?password/;
+  const labelText = el.labels && el.labels.length ? [...el.labels].map((label) => label.innerText || label.textContent || "").join(" ") : "";
+  const fieldMeta = [el.getAttribute("type"), el.getAttribute("name"), el.id, el.getAttribute("autocomplete"), el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), labelText].filter(Boolean).join(" ").toLowerCase();
+  const notField = !["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) && !el.isContentEditable;
+  return { x: (cx - left) * scale, y: (cy - top) * scale, cssX: cx, cssY: cy, tag: el.tagName.toLowerCase(), label,
+    type: clean(el.getAttribute("type")).toLowerCase().slice(0, 40), name: clean(el.getAttribute("name")).slice(0, 80), id: clean(el.getAttribute("id")).slice(0, 80),
+    sensitive: !notField && SENSITIVE_FIELD.test(fieldMeta),
+    autocomplete: clean(el.getAttribute("autocomplete")).toLowerCase().slice(0, 80), role: clean(el.getAttribute("role")).slice(0, 40),
+    formAction: form ? clean(form.getAttribute("action")).slice(0, 200) : "", formMethod: form ? clean(form.getAttribute("method") || "get").toLowerCase().slice(0, 20) : "",
+    formText: form ? clean(form.innerText || "").slice(0, 300) : "",
+    inDialog: !!dialog, dialogRole: dialog ? clean(dialog.getAttribute("role")).slice(0, 40) : "", dialogLabel: dialog ? clean(dialog.getAttribute("aria-label")).slice(0, 120) : "", dialogText: dialog ? clean(dialog.innerText || "").slice(0, 300) : "",
+    inShadowDom: !!(typeof el.getRootNode === "function" && el.getRootNode() instanceof ShadowRoot) };
 })()`;
 }
 
 // A click made of DOM events, for a page that isn't on screen (a hidden view gets no native input).
-function domClickScript({ ref = null, selector = null, x = null, y = null, clickCount = 1 } = {}) {
+function domClickScript({ ref = null, selector = null, x = null, y = null, clickCount = 1, button = "left" } = {}) {
   return `(() => {
   const ref = ${JSON.stringify(ref)}, selector = ${JSON.stringify(selector)};
+  const button = ${JSON.stringify(["left", "middle", "right"].includes(button) ? button : "left")};
+  const buttonCode = button === "right" ? 2 : button === "middle" ? 1 : 0;
   let el = null, cx = ${JSON.stringify(x)}, cy = ${JSON.stringify(y)};
   if (ref) el = window.__codeDesktopRefs?.get(ref)?.deref() ?? null;
   else if (selector) { try { el = document.querySelector(selector); } catch {} }
@@ -145,8 +193,8 @@ function domClickScript({ ref = null, selector = null, x = null, y = null, click
   }
   const target = document.elementFromPoint(cx, cy) || el;
   if (!target) return { error: "Nothing is at that point." };
-  const base = { bubbles: true, cancelable: true, composed: true, clientX: cx, clientY: cy, button: 0, view: window };
-  const pointer = { ...base, pointerId: 1, isPrimary: true, pointerType: "mouse" };
+  const base = { bubbles: true, cancelable: true, composed: true, clientX: cx, clientY: cy, button: buttonCode, view: window };
+  const pointer = { ...base, pointerId: 1, isPrimary: button === "left", pointerType: "mouse" };
   for (let i = 1; i <= ${Math.max(1, Math.min(3, Number(clickCount) || 1))}; i++) {
     target.dispatchEvent(new PointerEvent("pointerdown", pointer));
     target.dispatchEvent(new MouseEvent("mousedown", { ...base, detail: i }));
@@ -154,10 +202,11 @@ function domClickScript({ ref = null, selector = null, x = null, y = null, click
     if (focusable && typeof focusable.focus === "function") focusable.focus();
     target.dispatchEvent(new PointerEvent("pointerup", pointer));
     target.dispatchEvent(new MouseEvent("mouseup", { ...base, detail: i }));
-    if (typeof target.click === "function") target.click(); else target.dispatchEvent(new MouseEvent("click", { ...base, detail: i }));
+    if (button === "left" && typeof target.click === "function") target.click(); else target.dispatchEvent(new MouseEvent("click", { ...base, detail: i }));
+    if (button === "right") target.dispatchEvent(new MouseEvent("contextmenu", { ...base, detail: i }));
   }
   if (${Number(clickCount) === 2}) target.dispatchEvent(new MouseEvent("dblclick", { ...base, detail: 2 }));
-  return { ok: true, tag: target.tagName.toLowerCase() };
+  return { ok: true, tag: target.tagName.toLowerCase(), button };
 })()`;
 }
 
@@ -244,9 +293,18 @@ function inspectScript({ ref = null, selector = null, properties = [] } = {}) {
   const wanted = (Array.isArray(properties) && properties.length ? properties : INSPECT_DEFAULTS).filter((name) => typeof name === "string" && /^-{0,2}[a-zA-Z][\w-]{0,80}$/.test(name)).slice(0, 80);
   return `(() => {
   const ref = ${JSON.stringify(ref)}, selector = ${JSON.stringify(selector)}, wanted = ${JSON.stringify(wanted)};
+  const queryDeep = (root, needle) => {
+    let direct = null;
+    try { direct = root.querySelector(needle); } catch (error) { throw error; }
+    if (direct) return direct;
+    let nodes = [];
+    try { nodes = root.querySelectorAll("*"); } catch { return null; }
+    for (const node of nodes) if (node.shadowRoot) { const inner = queryDeep(node.shadowRoot, needle); if (inner) return inner; }
+    return null;
+  };
   let el = null;
   if (ref) { el = window.__codeDesktopRefs?.get(ref)?.deref() ?? null; if (!el || !el.isConnected) return { error: "No element " + ref + " on this page. Read the page again (read_page) to get fresh refs." }; }
-  else if (selector) { try { el = document.querySelector(selector); } catch (error) { return { error: "Invalid selector: " + error.message }; } if (!el) return { error: "No element matches " + selector }; }
+  else if (selector) { try { el = queryDeep(document, selector); } catch (error) { return { error: "Invalid selector: " + error.message }; } if (!el) return { error: "No element matches " + selector }; }
   else return { error: "Name an element: a ref from read_page or a CSS selector." };
   const style = getComputedStyle(el), rect = el.getBoundingClientRect();
   const styles = {};
@@ -254,7 +312,8 @@ function inspectScript({ ref = null, selector = null, properties = [] } = {}) {
   const attributes = {};
   for (const name of ["id", "class", "role", "aria-label", "href", "type", "name", "disabled"]) if (el.hasAttribute(name)) attributes[name] = String(el.getAttribute(name)).slice(0, 300);
   return { tag: el.tagName.toLowerCase(), attributes, box: { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) }, styles,
-    text: (el.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200) };
+    text: (el.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200),
+    inShadowDom: !!(typeof el.getRootNode === "function" && el.getRootNode() instanceof ShadowRoot), isCanvas: el.tagName === "CANVAS" };
 })()`;
 }
 
@@ -263,28 +322,41 @@ function inspectScript({ ref = null, selector = null, properties = [] } = {}) {
 function fillScript({ ref = null, selector = null, value = "" } = {}) {
   return `(() => {
   const ref = ${JSON.stringify(ref)}, selector = ${JSON.stringify(selector)}, value = ${JSON.stringify(value)};
+  const queryDeep = (root, needle) => {
+    let direct = null;
+    try { direct = root.querySelector(needle); } catch (error) { throw error; }
+    if (direct) return direct;
+    let nodes = [];
+    try { nodes = root.querySelectorAll("*"); } catch { return null; }
+    for (const node of nodes) if (node.shadowRoot) { const inner = queryDeep(node.shadowRoot, needle); if (inner) return inner; }
+    return null;
+  };
   let el = null;
   if (ref) { el = window.__codeDesktopRefs?.get(ref)?.deref() ?? null; if (!el || !el.isConnected) return { error: "No element " + ref + " on this page. Read the page again (read_page) to get fresh refs." }; }
-  else if (selector) { try { el = document.querySelector(selector); } catch (error) { return { error: "Invalid selector: " + error.message }; } if (!el) return { error: "No element matches " + selector }; }
+  else if (selector) { try { el = queryDeep(document, selector); } catch (error) { return { error: "Invalid selector: " + error.message }; } if (!el) return { error: "No element matches " + selector }; }
   else return { error: "Name an element: a ref from read_page or a CSS selector." };
+  const labelText = el.labels && el.labels.length ? [...el.labels].map((label) => label.innerText || label.textContent || "").join(" ") : "";
+  const fieldMeta = [el.getAttribute("type"), el.getAttribute("name"), el.id, el.getAttribute("autocomplete"), el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), labelText].filter(Boolean).join(" ").toLowerCase();
+  const sensitive = /password|passcode|one[-_ ]?time|otp|totp|token|secret|api[-_ ]?key|recovery|security[-_ ]?code|cvv|cvc|cvc2|card[-_ ]?number|credit[-_ ]?card|cardholder|expir(?:y|ation)|cc-[a-z]+|ssn|social[-_ ]?security|iban|routing[-_ ]?number|account[-_ ]?number|\\bpin\\b|current[-_ ]?password|new[-_ ]?password/.test(fieldMeta);
+  if (sensitive) return { error: "This field is sensitive. Use preview_takeover and let the user enter it.", sensitive: true };
   const fire = () => { el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); };
   if (el instanceof HTMLSelectElement) {
     const option = [...el.options].find((item) => item.value === value || item.textContent.trim() === value);
     if (!option) return { error: "No option " + JSON.stringify(value) + ". Options: " + [...el.options].map((item) => item.textContent.trim()).slice(0, 30).join(", ") };
-    el.value = option.value; fire(); return { filled: el.tagName.toLowerCase(), value: option.value };
+    el.value = option.value; fire(); return sensitive ? { filled: el.tagName.toLowerCase(), sensitive: true } : { filled: el.tagName.toLowerCase(), value: option.value };
   }
   if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
     const checked = !/^(false|off|0|no|unchecked)$/i.test(value);
     if (el.checked !== checked) el.click();
-    return { filled: el.type, value: el.checked ? "checked" : "unchecked" };
+    return { filled: el.type, value: el.checked ? "checked" : "unchecked", ...(sensitive ? { sensitive: true } : {}) };
   }
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     if (el.disabled || el.readOnly) return { error: "That field can't be edited." };
     const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")?.set;
     el.focus(); if (setter) setter.call(el, value); else el.value = value; fire();
-    return { filled: el.tagName.toLowerCase(), value: el.value.slice(0, 200) };
+    return sensitive ? { filled: el.tagName.toLowerCase(), sensitive: true } : { filled: el.tagName.toLowerCase(), value: el.value.slice(0, 200) };
   }
-  if (el.isContentEditable) { el.focus(); el.textContent = value; el.dispatchEvent(new InputEvent("input", { bubbles: true })); return { filled: "contenteditable", value: value.slice(0, 200) }; }
+  if (el.isContentEditable) { el.focus(); el.textContent = value; el.dispatchEvent(new InputEvent("input", { bubbles: true })); return sensitive ? { filled: "contenteditable", sensitive: true } : { filled: "contenteditable", value: value.slice(0, 200) }; }
   return { error: "That element isn't a form field. Use click or type instead." };
 })()`;
 }
@@ -295,9 +367,18 @@ function scrollScript({ ref = null, selector = null, x = null, y = null, directi
   return `(() => {
   const ref = ${JSON.stringify(ref)}, selector = ${JSON.stringify(selector)}, x = ${JSON.stringify(x)}, y = ${JSON.stringify(y)};
   const direction = ${JSON.stringify(["up", "down", "left", "right"].includes(direction) ? direction : null)}, ticks = ${Math.max(1, Math.min(20, Number(amount) || 3))};
+  const queryDeep = (root, needle) => {
+    let direct = null;
+    try { direct = root.querySelector(needle); } catch (error) { throw error; }
+    if (direct) return direct;
+    let nodes = [];
+    try { nodes = root.querySelectorAll("*"); } catch { return null; }
+    for (const node of nodes) if (node.shadowRoot) { const inner = queryDeep(node.shadowRoot, needle); if (inner) return inner; }
+    return null;
+  };
   let el = null;
   if (ref) { el = window.__codeDesktopRefs?.get(ref)?.deref() ?? null; if (!el || !el.isConnected) return { error: "No element " + ref + " on this page. Read the page again (read_page) to get fresh refs." }; }
-  else if (selector) { try { el = document.querySelector(selector); } catch (error) { return { error: "Invalid selector: " + error.message }; } if (!el) return { error: "No element matches " + selector }; }
+  else if (selector) { try { el = queryDeep(document, selector); } catch (error) { return { error: "Invalid selector: " + error.message }; } if (!el) return { error: "No element matches " + selector }; }
   if (el && direction === null) {
     el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
     return { into: true, scrollX: Math.round(scrollX), scrollY: Math.round(scrollY) };
@@ -360,7 +441,14 @@ function findScript({ query = "", limit = 20 } = {}) {
   const nameOf = (el) => clean(el.getAttribute("aria-label") || (el.labels && [...el.labels].map((label) => label.innerText).join(" ")) || el.getAttribute("alt") || el.getAttribute("title") || el.getAttribute("placeholder") || (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) ? "" : el.innerText || el.textContent)).slice(0, 120);
   const shown = (el) => { if (el.closest("[hidden],[aria-hidden=true]")) return false; const style = getComputedStyle(el); if (style.display === "none" || style.visibility === "hidden") return false; const rect = el.getBoundingClientRect(); return rect.width > 0 && rect.height > 0; };
   const found = [], seen = new Set();
-  const all = document.body ? document.body.querySelectorAll("*") : [];
+  const all = [];
+  const collect = (root) => {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    let nodes = [];
+    try { nodes = root.querySelectorAll("*"); } catch { return; }
+    for (const node of nodes) { all.push(node); if (node.shadowRoot) collect(node.shadowRoot); }
+  };
+  if (document.body) collect(document.body);
   for (const el of all) {
     if (found.length >= limit) break;
     if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(el.tagName)) continue;
@@ -378,8 +466,65 @@ function findScript({ query = "", limit = 20 } = {}) {
     if (!ref) { next += 1; ref = "ref_" + next; refs.set(ref, new WeakRef(el)); }
     found.push("- " + role + (name ? " " + JSON.stringify(name) : "") + " [" + ref + "]");
   }
-  return { matches: found, more: found.length >= limit };
+  return { matches: found, more: found.length >= limit, shadowDomTraversed: true };
 })()`;
 }
 
-module.exports = { WORLD_ID, readPageScript, locateScript, domClickScript, domKeyScript, pageTextScript, parseKeyCombo, inspectScript, fillScript, scrollScript, domHoverScript, findScript };
+// Metadata for the element at a CSS-pixel point: used to classify coordinate clicks/scrolls without guessing
+// from an empty label, and to reject agent typing into password/OTP/payment fields.
+function pointMetaScript({ x = 0, y = 0 } = {}) {
+  return `(() => {
+  const clean = (value) => String(value == null ? "" : value).replace(/\\s+/g, " ").trim();
+  const SENSITIVE_FIELD = /password|passcode|one[-_ ]?time|otp|totp|token|secret|api[-_ ]?key|recovery|security[-_ ]?code|cvv|cvc|cvc2|card[-_ ]?number|credit[-_ ]?card|cardholder|expir(?:y|ation)|cc-[a-z]+|ssn|social[-_ ]?security|iban|routing[-_ ]?number|account[-_ ]?number|\\bpin\\b|current[-_ ]?password|new[-_ ]?password/;
+  const fieldIsSensitive = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName;
+    if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !el.isContentEditable) return false;
+    const labelText = el.labels && el.labels.length ? [...el.labels].map((label) => label.innerText || label.textContent || "").join(" ") : "";
+    return SENSITIVE_FIELD.test([el.getAttribute("type"), el.getAttribute("name"), el.id, el.getAttribute("autocomplete"), el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), labelText].filter(Boolean).join(" ").toLowerCase());
+  };
+  const deepAt = (x, y) => {
+    let root = document;
+    let el = document.elementFromPoint(x, y);
+    for (let depth = 0; el && el.shadowRoot && depth < 12; depth++) {
+      const inner = el.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    return el;
+  };
+  const el = deepAt(${Number(x) || 0}, ${Number(y) || 0});
+  if (!el) return { error: "Nothing is at that point." };
+  const form = el.form || (typeof el.closest === "function" ? el.closest("form") : null);
+  let dialog = null;
+  try { dialog = typeof el.closest === "function" ? el.closest('[role="dialog"],[role="alertdialog"],[aria-modal="true"],dialog') : null; } catch { dialog = null; }
+  const label = clean(el.getAttribute("aria-label") || el.innerText || el.textContent || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("name") || el.value || "").slice(0, 160);
+  return { tag: el.tagName.toLowerCase(), label, text: label, name: clean(el.getAttribute("name")).slice(0, 80), id: clean(el.getAttribute("id")).slice(0, 80),
+    type: clean(el.getAttribute("type")).toLowerCase().slice(0, 40), role: clean(el.getAttribute("role")).slice(0, 40), autocomplete: clean(el.getAttribute("autocomplete")).toLowerCase().slice(0, 80),
+    formAction: form ? clean(form.getAttribute("action")).slice(0, 200) : "", formMethod: form ? clean(form.getAttribute("method") || "get").toLowerCase().slice(0, 20) : "",
+    formText: form ? clean(form.innerText || "").slice(0, 300) : "",
+    inDialog: !!dialog, dialogRole: dialog ? clean(dialog.getAttribute("role")).slice(0, 40) : "", dialogLabel: dialog ? clean(dialog.getAttribute("aria-label")).slice(0, 120) : "", dialogText: dialog ? clean(dialog.innerText || "").slice(0, 300) : "",
+    sensitive: fieldIsSensitive(el) };
+})()`;
+}
+
+// Metadata for the currently focused control (after focus()/click), used to refuse typing into sensitive fields.
+function activeFieldScript() {
+  return `(() => {
+  const clean = (value) => String(value == null ? "" : value).replace(/\\s+/g, " ").trim();
+  const SENSITIVE_FIELD = /password|passcode|one[-_ ]?time|otp|totp|token|secret|api[-_ ]?key|recovery|security[-_ ]?code|cvv|cvc|cvc2|card[-_ ]?number|credit[-_ ]?card|cardholder|expir(?:y|ation)|cc-[a-z]+|ssn|social[-_ ]?security|iban|routing[-_ ]?number|account[-_ ]?number|\\bpin\\b|current[-_ ]?password|new[-_ ]?password/;
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  if (!el || el === document.body || el === document.documentElement) return null;
+  const tag = el.tagName.toLowerCase();
+  const labelText = el.labels && el.labels.length ? [...el.labels].map((label) => label.innerText || label.textContent || "").join(" ") : "";
+  const meta = [el.getAttribute("type"), el.getAttribute("name"), el.id, el.getAttribute("autocomplete"), el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), labelText].filter(Boolean).join(" ").toLowerCase();
+  const form = el.form || (typeof el.closest === "function" ? el.closest("form") : null);
+  return { tag, type: clean(el.getAttribute("type")).toLowerCase().slice(0, 40), name: clean(el.getAttribute("name")).slice(0, 80), id: clean(el.getAttribute("id")).slice(0, 80),
+    role: clean(el.getAttribute("role")).slice(0, 40), autocomplete: clean(el.getAttribute("autocomplete")).toLowerCase().slice(0, 80), label: clean(el.getAttribute("aria-label") || labelText || el.innerText || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("name") || "").slice(0, 120),
+    formAction: form ? clean(form.getAttribute("action")).slice(0, 200) : "", formMethod: form ? clean(form.getAttribute("method") || "get").toLowerCase().slice(0, 20) : "", formText: form ? clean(form.innerText || "").slice(0, 300) : "",
+    sensitive: SENSITIVE_FIELD.test(meta) };
+})()`;
+}
+
+module.exports = { WORLD_ID, readPageScript, locateScript, domClickScript, domKeyScript, pageTextScript, parseKeyCombo, inspectScript, fillScript, scrollScript, domHoverScript, findScript, pointMetaScript, activeFieldScript };

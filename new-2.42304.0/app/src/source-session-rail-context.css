@@ -1,0 +1,37 @@
+/* The diagnostics line is an existing context-panel status, kept visually quiet
+   so it explains the active prompt without competing with the token meter. */
+[data-context-diagnostics="true"] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: -2px var(--cds-pad-lg, 12px) var(--cds-pad-xs, 4px);
+  padding: 5px var(--cds-pad-sm, 6px);
+  border-radius: var(--cds-radius, 6px);
+  color: var(--cds-text-muted);
+  background: color-mix(in srgb, var(--cds-fill-secondary, transparent) 58%, transparent);
+  font-size: var(--cds-font-size-caption, 11px);
+  line-height: var(--cds-leading-caption, 14px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: src-context-status-in 140ms var(--cds-ease-out, ease-out) both;
+}
+[data-context-diagnostics="true"]::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--cds-fill-accent, currentColor);
+  opacity: .75;
+}
+@keyframes src-context-status-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-context-diagnostics="true"] { animation: none; }
+}
+html[data-reduce-motion="true"] [data-context-diagnostics="true"] { animation: none; }

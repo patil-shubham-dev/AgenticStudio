@@ -88,8 +88,9 @@ const npm = (() => {
 })();
 const optionalResources = [
   path.join(root, 'build/cowork/win32-x64'),
-  path.join(root, 'native/computer-use/build/win32-x64'),
 ].filter((entry) => fs.existsSync(entry));
+const win32ComputerUseSource = path.join(root, 'native/computer-use/build/win32-x64');
+const win32ComputerUseExists = fs.existsSync(win32ComputerUseSource);
 
 execFileSync(process.execPath, [path.join(root, 'scripts/generate-icon.mjs')], { stdio: 'inherit' });
 
@@ -153,7 +154,19 @@ const [packedDir] = await withRenameRetries(() => packager({
 }));
 const appDir = path.join(stage, 'app');
 await moveTree(packedDir, appDir);
-console.log(`${appDir}${optionalResources.length ? `\noptional native resources: ${optionalResources.join(', ')}` : '\nno optional Cowork/Win32 native resources found; runtime remains fail-closed'}`);
+// native.cjs rewrites app.asar -> app.asar.unpacked and loads
+// resources/app.asar.unpacked/native/computer-use/build/win32-x64/computer_use.node.
+// Copy it there explicitly: extraResource would place win32-x64 directly under
+// resources/ (and collide with the cowork resource of the same basename).
+if (win32ComputerUseExists) {
+  const nativeDest = path.join(appDir, 'resources', 'app.asar.unpacked', 'native', 'computer-use', 'build', 'win32-x64');
+  fs.mkdirSync(path.dirname(nativeDest), { recursive: true });
+  fs.cpSync(win32ComputerUseSource, nativeDest, { recursive: true, dereference: true });
+  console.log(`Win32 computer-use native module: ${nativeDest}`);
+} else {
+  console.log('no Win32 computer-use native build found; runtime remains fail-closed');
+}
+console.log(`${appDir}${optionalResources.length ? `\noptional native resources: ${optionalResources.join(', ')}` : '\nno optional Cowork native resources found'}`);
 
 step('Authenticode sign packaged executable');
 signWindowsArtifacts([path.join(appDir, EXE_NAME)]);

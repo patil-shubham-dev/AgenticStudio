@@ -26,6 +26,7 @@
 //   onMessage(fn)             every debugger message of a preview page: fn(contents, method, params, sessionId)
 //   checkNavigation(key, url) throws when the preview wouldn't open that address in that tab without asking
 //   activate(key), close(key), create(url, nearKey) → key
+//   activity(key, event)      optional: the visible agent activity for an input/navigation command (phase start/move/end/fail)
 //   enabled()                 false: connections are refused (Settings › the preview tools are off)
 "use strict";
 const http = require("node:http");
@@ -35,8 +36,51 @@ const { createWebSocketServer, refuse } = require("./ws-server.cjs");
 const CONTEXT_ID = "OPENCLAUDE-PREVIEW";
 const HELD = "The page can’t be inspected while its developer tools hold it. Close them and try again.";
 const NOT_FOUND = -32601, INVALID = -32602, SERVER = -32000;
+const DEFAULT_COMMAND_TIMEOUT_MS = 45000;
 // Target commands a page (or child) session may send; anything else of the domain could reach other targets.
 const PAGE_TARGET_COMMANDS = new Set(["Target.setAutoAttach", "Target.getTargetInfo", "Target.detachFromTarget", "Target.activateTarget", "Target.closeTarget"]);
+
+/**
+ * What a page session's CDP command means for the visible agent activity, or null when it has none. The host
+ * renders the same cursor/glow/HUD as the preview's native tools. Coordinates are already viewport CSS pixels.
+ */
+function activityFor(method, params = {}) {
+  if (method === "Input.dispatchMouseEvent") {
+    const x = Number.isFinite(params.x) ? params.x : undefined;
+    const y = Number.isFinite(params.y) ? params.y : undefined;
+    if (params.type === "mouseMoved") {
+      if ((params.button && params.button !== "none") || (Number.isFinite(params.buttons) && params.buttons > 0)) return { phase: "move", action: "Drag", kind: "drag", x, y };
+      return { phase: "start", action: "Point", kind: "hover", x, y, pulse: false, after: "end" };
+    }
+    if (params.type === "mousePressed") return { phase: "start", action: params.clickCount > 1 ? "Double-click" : "Click", kind: "click", x, y, pulse: true };
+    if (params.type === "mouseReleased") return { phase: "end", x, y };
+    if (params.type === "mouseWheel") return { phase: "start", action: "Scroll wheel", kind: "wheel", x, y, pulse: false, after: "end" };
+    return null;
+  }
+  if (method === "Input.dispatchTouchEvent") {
+    const point = Array.isArray(params.touchPoints) && params.touchPoints[0] ? params.touchPoints[0] : {};
+    const x = Number.isFinite(point.x) ? point.x : undefined;
+    const y = Number.isFinite(point.y) ? point.y : undefined;
+    if (params.type === "touchStart") return { phase: "start", action: "Tap", kind: "click", x, y, pulse: true };
+    if (params.type === "touchEnd") return { phase: "end", x, y };
+    if (params.type === "touchMove") return { phase: "move", action: "Drag", kind: "drag", x, y };
+    return null;
+  }
+  if (method === "Input.dispatchKeyEvent") {
+    if (params.type === "keyDown" || params.type === "rawKeyDown") {
+      const typed = typeof params.text === "string" && params.text.length === 1 && !params.modifiers && params.key !== "Enter" && params.key !== "Tab" && params.key !== "Escape" && params.key !== "Backspace" && params.key !== "Delete";
+      return typed
+        ? { phase: "start", action: "Type", kind: "type", pulse: false }
+        : { phase: "start", action: "Press keys", kind: "press", pulse: false };
+    }
+    if (params.type === "keyUp") return { phase: "end" };
+    if (params.type === "char") return { phase: "start", action: "Type", kind: "type", pulse: false, after: "end" };
+    return null;
+  }
+  if (method === "Input.insertText") return { phase: "start", action: "Type", kind: "type", pulse: false, after: "end" };
+  if (method === "Page.navigate" || method === "Page.reload" || method === "Page.navigateToHistoryEntry") return { phase: "start", action: "Navigate", kind: "navigate", pulse: false, after: "end" };
+  return null;
+}
 
 const randomId = () => crypto.randomBytes(16).toString("hex").toUpperCase();
 function safeEqual(a, b) {
@@ -51,14 +95,41 @@ const fail = (code, message) => Object.assign(new Error(message), { cdpCode: cod
  * @param {object} [options.logger]
  * @param {string} [options.token]     tests only: a fixed token
  */
-function createCdpProxy({ host, logger = console, token: fixedToken = null } = {}) {
+function createCdpProxy({ host, logger = console, token: fixedToken = null, commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS } = {}) {
   const token = fixedToken || crypto.randomBytes(32).toString("hex");
   const browserTargetId = randomId();
   const records = new Map(); // record id (tab key + contents id) → record
   const clients = new Set();
   const owners = new Map(); // real CDP session id (page or child) → { client, page }
+  const timeoutMs = Number.isFinite(commandTimeoutMs) ? Math.max(0, commandTimeoutMs) : DEFAULT_COMMAND_TIMEOUT_MS;
   let server = null, port = 0, starting = null, unsubscribers = [];
   let refreshing = Promise.resolve(), refreshTimer = null;
+
+  // A page command that never answers must not hold the agent's tool call for the whole MCP
+  // timeout (10 minutes): fail it with an actionable error so the agent can re-observe or recover.
+  function sendCommand(contents, method, params, sessionId) {
+    const pending = sessionId ? contents.debugger.sendCommand(method, params, sessionId) : contents.debugger.sendCommand(method, params);
+    if (!(timeoutMs > 0)) return pending;
+    const wait = timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${Math.round(timeoutMs)} ms`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(fail(SERVER, `'${method}' got no answer within ${wait}. The page may be busy, blocked by a dialog, or unresponsive; take a snapshot or screenshot to check it.`));
+      }, timeoutMs);
+      timer.unref?.();
+      Promise.resolve(pending).then(
+        (value) => { clearTimeout(timer); resolve(value); },
+        (error) => { clearTimeout(timer); reject(error); },
+      );
+    });
+  }
+  // Cursor/glow/HUD feedback is best-effort: it never delays or changes a CDP result.
+  function reportActivity(key, event) {
+    if (!event || typeof host.activity !== "function") return;
+    try {
+      const pending = host.activity(key, event);
+      Promise.resolve(pending).catch(() => {});
+    } catch { /* visibility must never break a CDP command */ }
+  }
 
   // ------------------------------------------------------------------ targets
   const recordId = (target) => `${target.key}|${target.contents.id}`;
@@ -68,7 +139,7 @@ function createCdpProxy({ host, logger = console, token: fixedToken = null } = {
   const live = (record) => record && records.get(record.id) === record && !record.contents.isDestroyed();
 
   async function pageTargetId(contents) {
-    try { const { targetInfo } = await contents.debugger.sendCommand("Target.getTargetInfo"); if (targetInfo?.targetId) return targetInfo.targetId; } catch { /* the debugger is held or not yet attached */ }
+    try { const { targetInfo } = await sendCommand(contents, "Target.getTargetInfo"); if (targetInfo?.targetId) return targetInfo.targetId; } catch { /* the debugger is held or not yet attached */ }
     return null;
   }
   function addressOf(contents) {
@@ -138,7 +209,7 @@ function createCdpProxy({ host, logger = console, token: fixedToken = null } = {
   async function attachPage(client, record, parentSession) {
     if (!live(record)) throw fail(SERVER, "No target with given id found");
     if (!record.contents.debugger.isAttached()) throw fail(SERVER, HELD);
-    const { sessionId } = await record.contents.debugger.sendCommand("Target.attachToTarget", { targetId: record.pageTargetId, flatten: true });
+    const { sessionId } = await sendCommand(record.contents, "Target.attachToTarget", { targetId: record.pageTargetId, flatten: true });
     const page = { record, sessionId, parentSession, children: new Map() }; // child session id → its target id
     owners.set(sessionId, { client, page });
     client.pages.set(sessionId, page);
@@ -294,7 +365,17 @@ function createCdpProxy({ host, logger = console, token: fixedToken = null } = {
     if (method === "Page.navigate") host.checkNavigation(record.key, params.url);
     if (!record.contents.debugger.isAttached()) throw fail(SERVER, HELD);
     client.lastKey = record.key;
-    return record.contents.debugger.sendCommand(method, params, sessionId);
+    const activity = activityFor(method, params);
+    if (activity && activity.phase !== "end") reportActivity(record.key, activity);
+    try {
+      const result = await sendCommand(record.contents, method, params, sessionId);
+      if (activity?.phase === "end") reportActivity(record.key, activity);
+      else if (activity?.after === "end") reportActivity(record.key, { phase: "end", ...(activity.x === undefined ? {} : { x: activity.x }), ...(activity.y === undefined ? {} : { y: activity.y }) });
+      return result;
+    } catch (error) {
+      if (activity) reportActivity(record.key, { phase: "fail", ...(activity.x === undefined ? {} : { x: activity.x }), ...(activity.y === undefined ? {} : { y: activity.y }) });
+      throw error;
+    }
   }
 
   // ------------------------------------------------------------------ connections
@@ -379,4 +460,4 @@ function createCdpProxy({ host, logger = console, token: fixedToken = null } = {
   return { start, stop, endpoint, refresh, get clientCount() { return clients.size; }, _records: records };
 }
 
-module.exports = { createCdpProxy, CONTEXT_ID, HELD };
+module.exports = { createCdpProxy, activityFor, CONTEXT_ID, HELD, DEFAULT_COMMAND_TIMEOUT_MS };

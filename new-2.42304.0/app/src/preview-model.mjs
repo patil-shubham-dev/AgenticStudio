@@ -304,6 +304,22 @@ export function boundsOf(rect) {
   return rect ? { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.max(0, Math.round(rect.width)), height: Math.max(0, Math.round(rect.height)) } : null;
 }
 export const sameBounds = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+// Keep in sync with AGENT_ACTIVITY_LINGER_MS in electron/preview-service.cjs.
+export const AGENT_ACTIVITY_VISIBLE_MS = 3600;
+export function agentActivityLive(activity, now = Date.now()) {
+  if (!activity) return false;
+  if (activity.active === true) return true;
+  return Number.isFinite(activity.at) && now - activity.at < AGENT_ACTIVITY_VISIBLE_MS;
+}
+export function agentActivityStatus(activity, now = Date.now()) {
+  if (!agentActivityLive(activity, now)) return null;
+  if (activity.active === true) return "working";
+  return activity.failed === true ? "failed" : "complete";
+}
+export function previewAgentState(activity, takeover, now = Date.now()) {
+  if (takeover && ["waiting_user", "user_control", "resuming"].includes(takeover.status)) return "takeover";
+  return agentActivityStatus(activity, now);
+}
 
 export function viewportLabel(viewport) {
   if (!viewport || viewport.preset === "responsive") return t("Responsive");

@@ -24,6 +24,14 @@
   min-width: 0;
   padding: 0 max(32px, calc((100% - 768px) / 2));
 }
+/* Long coding sessions can contain thousands of settled rows. Let Chromium
+   skip paint/layout work for rows outside the viewport while retaining a
+   stable estimate for scroll geometry. Live rows remain near the viewport and
+   are therefore rendered normally. */
+.source-transcript-content > .source-message {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
 /* Current Code host omits compact; both transcript engines default it false.
    V9 has ordinary 48px top/bottom reserve. No local history-page extra room
    or composer overlay is added: our composer already occupies flex height. */

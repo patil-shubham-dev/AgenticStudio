@@ -25,6 +25,7 @@
 // A category nobody can see is absent (never invented); every failure only drops that category.
 const fs = require("node:fs");
 const path = require("node:path");
+const { indexSkills } = require("./skill-index.cjs");
 
 const PREVIEW_TIMEOUT = 15000;
 const LIST_TIMEOUT = 15000;
@@ -111,15 +112,18 @@ function createContextUsageService({ getClient, getConfig, coreSupports, session
     } catch { /* no MCP listing: the user's servers are not counted */ }
     try {
       const listed = await client.request("skills/list", cwd ? { cwds: [cwd] } : {}, LIST_TIMEOUT);
-      let tokens = 0;
-      for (const entry of Array.isArray(listed?.data) ? listed.data : [])
-        for (const skill of Array.isArray(entry?.skills) ? entry.skills : [])
-          if (skill?.enabled !== false && typeof skill?.name === "string") tokens += estimateText(`- ${skill.name}: ${typeof skill.description === "string" ? skill.description : ""}\n`);
+      const raw = (Array.isArray(listed?.data) ? listed.data : []).flatMap((entry) => Array.isArray(entry?.skills) ? entry.skills : []);
+      const skills = indexSkills(raw);
+      const tokens = skills.reduce((sum, skill) => sum + estimateText(`- ${skill.name}: ${skill.description}\n`), 0);
       add("skills", tokens);
     } catch { /* no skills listing */ }
     const files = [];
     try { for (const file of (await instructionFiles(cwd)) ?? []) if (file?.exists && typeof file.path === "string") files.push({ path: file.path, type: file.scope === "global" ? "User" : "Project" }); } catch {}
+    const seenMemoryFiles = new Set();
     for (const file of files) {
+      const memoryKey = path.resolve(file.path).toLowerCase();
+      if (seenMemoryFiles.has(memoryKey)) continue;
+      seenMemoryFiles.add(memoryKey);
       let text = "";
       try { text = readFile(file.path); } catch { continue; }
       const tokens = estimateText(text);
@@ -127,10 +131,10 @@ function createContextUsageService({ getClient, getConfig, coreSupports, session
       add("memoryFiles", tokens);
       memoryFiles.push({ ...file, tokens });
     }
-    {
-      const tokens = estimateText(projectText);
-      if (positive(tokens)) { add("memoryFiles", tokens); memoryFiles.push({ path: typeof project.path === "string" ? project.path : ".code-desktop/instructions.md", type: "Project", tokens }); }
-    }
+    const projectPath = typeof project.path === "string" ? project.path : ".code-desktop/instructions.md";
+    const projectKey = path.isAbsolute(projectPath) ? path.resolve(projectPath).toLowerCase() : projectPath;
+    const tokens = estimateText(projectText);
+    if (positive(tokens) && !seenMemoryFiles.has(projectKey)) { add("memoryFiles", tokens); memoryFiles.push({ path: projectPath, type: "Project", tokens }); }
     return { categories, memoryFiles, mcpTools, agents: [], measure: "host-estimate", sources };
   }
 

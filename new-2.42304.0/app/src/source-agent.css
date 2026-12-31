@@ -25,15 +25,27 @@
 .sag-pane-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--cds-font-size-body); line-height:var(--cds-leading-body); font-weight:var(--cds-font-weight-regular,400); color:var(--cds-text-secondary); user-select:none; }
 .sag-transcript { flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; contain:strict; scrollbar-gutter:stable both-edges; padding:var(--cds-pad-lg) var(--cds-pad-lg) 64px; }
 .sag-entries { display:flex; flex-direction:column; gap:var(--chat-turn-gap,15px); overflow-wrap:anywhere; }
+.sag-entries > .source-message { content-visibility:auto; contain-intrinsic-size:auto 72px; }
 .sag-entries > .source-message.source-message { margin:0; }
 .sag-entries .source-user-message { align-self:stretch; }
 .sag-model-note { margin:0; font-size:var(--cds-font-size-footnote); line-height:var(--cds-leading-footnote); color:var(--cds-text-muted); }
 .sag-model-note span { color:var(--cds-text-secondary); }
-.sag-thinking { display:flex; align-items:center; height:20px; }
+.sag-thinking { display:flex; align-items:center; gap:7px; height:24px; color:var(--cds-text-secondary); animation:sag-thinking-in 220ms var(--cds-ease-out,ease-out) both; }
+.sag-thinking-orbit { position:relative; display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:radial-gradient(circle, color-mix(in srgb, var(--cds-fill-accent) 18%, transparent), transparent 68%); }
+.sag-thinking-orbit::before { content:""; position:absolute; inset:1px; border:1px solid color-mix(in srgb, var(--cds-fill-accent) 38%, transparent); border-radius:50%; animation:sag-thinking-orbit 1.8s ease-in-out infinite; }
+.sag-thinking-label { font-size:var(--cds-font-size-footnote); color:var(--cds-text-secondary); }
+.sag-thinking-dots { display:inline-flex; align-items:center; gap:3px; height:12px; }
+.sag-thinking-dots i { width:3px; height:3px; border-radius:50%; background:var(--cds-fill-accent); opacity:.35; animation:sag-thinking-dot 1.15s ease-in-out infinite; }
+.sag-thinking-dots i:nth-child(2) { animation-delay:140ms; }
+.sag-thinking-dots i:nth-child(3) { animation-delay:280ms; }
+@keyframes sag-thinking-in { from { opacity:0; transform:translateY(3px); } to { opacity:1; transform:none; } }
+@keyframes sag-thinking-orbit { 0%,100% { transform:scale(.82); opacity:.35; } 50% { transform:scale(1.08); opacity:1; } }
+@keyframes sag-thinking-dot { 0%,100% { transform:translateY(0) scale(.7); opacity:.25; } 45% { transform:translateY(-3px) scale(1); opacity:1; } }
 .sag-empty { margin:0; font-size:var(--cds-font-size-body); color:var(--cds-text-muted); }
 .sag-link { border:0; padding:0; background:none; color:var(--cds-text-secondary); text-decoration:underline; }
-@media(prefers-reduced-motion:reduce){.sag-surface{transition:none;}}
+@media(prefers-reduced-motion:reduce){.sag-surface,.sag-thinking,.sag-thinking-orbit::before,.sag-thinking-dots i{transition:none;animation:none;}}
 html[data-reduce-motion="true"] .sag-surface { transition: none; }
+html[data-reduce-motion="true"] .sag-thinking,html[data-reduce-motion="true"] .sag-thinking-orbit::before,html[data-reduce-motion="true"] .sag-thinking-dots i { animation:none; }
 /* A continuable sub-agent's follow-up box, under its transcript (CDS input surface, light and dark tokens). */
 .sag-composer { flex-shrink:0; padding:0 var(--cds-pad-lg) var(--cds-pad-lg); }
 .sag-composer-box { display:flex; align-items:flex-end; gap:var(--cds-gap-sm); padding:6px 6px 6px 10px; border:1px solid var(--cds-border); border-radius:12px; background:var(--cds-surface-1); }

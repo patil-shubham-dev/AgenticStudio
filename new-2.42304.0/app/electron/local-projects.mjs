@@ -49,7 +49,7 @@ export async function localProjects(config, request, { dataDir, approveFolder = 
 }
 
 // Consume host-only routing metadata before the request reaches a model provider.
-export function applyProjectContext(config, method, params, surface) {
+export function applyProjectContext(config, method, params, surface, { injectInstructions = true } = {}) {
   const explicitId = params.codeDesktop?.projectId;
   if (params.codeDesktop && Object.hasOwn(params.codeDesktop, 'projectId')) {
     const { projectId, ...rest } = params.codeDesktop;
@@ -59,6 +59,6 @@ export function applyProjectContext(config, method, params, surface) {
   if (!id) return null;
   const project = config.localProjects?.find(project => project.id === id);
   if (!project || (method === 'thread/start' && (surface !== 'cowork' || project.cwd !== params.cwd))) throw new Error('Project does not match this workspace.');
-  if (project.instructions) params.developerInstructions = [params.developerInstructions, 'Project instructions:\n' + project.instructions].filter(Boolean).join('\n\n');
+  if (injectInstructions && project.instructions) params.developerInstructions = [params.developerInstructions, 'Project instructions:\n' + project.instructions].filter(Boolean).join('\n\n');
   return project;
 }

@@ -395,15 +395,29 @@ const { createCustomCommands } = require("./custom-commands.cjs");
 const { createAgentToolsHost } = require("./agent-tools-host.cjs");
 const { createAgentToolApproval } = require("./agent-tool-approval.cjs");
 const { createPreviewService } = require("./preview-service.cjs");
+const { createAgenticService } = require("./agentic-service.cjs");
 const { createTaskBacklog, publicItem: publicBacklogItem, folderKey: taskBacklogFolderKey } = require("./task-backlog.cjs");
 const { sessionErrorPatch } = require("./session-attention.cjs");
 let previewService = null;
+// Enterprise P2 facade (desktop:call agentic-* / activity-center-* / remote-control-*).
+let agenticService = null;
 // devtools-mcp/: the chrome-devtools MCP server every core gets, on the preview tabs (created with previewService).
 let devtoolsMcp = null;
 const agentToolSession = (id) => {
   if (typeof id !== "string" || !config || ![...config.threadIds, ...config.archivedThreadIds].includes(id)) return null;
   const cwd = config.threadMetadata[id]?.cwd;
   return typeof cwd === "string" && path.isAbsolute(cwd) ? { id, cwd } : null;
+};
+// OpenCode can share one MCP server per folder. If its per-call session marker is absent, recover only when exactly
+// one active Agentic Studio session owns that folder; ambiguity remains a hard refusal to prevent cross-session input.
+const agentToolAnonymousSession = (cwd) => {
+  const normalize = (value) => {
+    const resolved = path.resolve(value);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+  const target = typeof cwd === "string" && path.isAbsolute(cwd) ? normalize(cwd) : null;
+  const matches = [...liveWork.sessions()].map((id) => agentToolSession(id)).filter((session) => session && (!target || normalize(session.cwd) === target));
+  return matches.length === 1 ? matches[0] : null;
 };
 const agentToolApproval = createAgentToolApproval({ dialog, t: (source, values) => i18n ? i18n.t(source, values) : String(source).replace(/\{(\w+)\}/g, (match, key) => values?.[key] ?? match),
   assistant: () => chosenAssistant(), windowFor: (sessionId) => {
@@ -824,6 +838,7 @@ function codexWebSearchOn(owner, session = null) {
 }
 const agentTools = createAgentToolsHost({
   resolveSession: (named, meta) => agentToolSession(named) ?? agentToolSession(meta?.threadId),
+  resolveAnonymousSession: (cwd) => agentToolAnonymousSession(cwd),
   isGroupEnabled: agentToolGroupEnabled,
   // Codex never reads the list again after a session starts (it ignores tools/list_changed, and config/mcpServer/reload
   // doesn't re-list either): it is offered every group that could apply, so turning Dynamic workflows or the preview
@@ -2762,6 +2777,8 @@ app.whenReady().then(async () => {
     // B39 Settings › Code › Browser › Allowed sites (2.31226.0 launchPreviewAllowedOrigins).
     getAllowedOrigins: () => Array.isArray(config?.previewAllowedOrigins) ? config.previewAllowedOrigins : [],
     setAllowedOrigins: (list) => { if (!config) return; if (list.length) config.previewAllowedOrigins = list; else delete config.previewAllowedOrigins; save(); },
+    getDeveloperOrigins: () => Array.isArray(config?.previewDeveloperOrigins) ? config.previewDeveloperOrigins : [],
+    setDeveloperOrigins: (list) => { if (!config) return; if (list.length) config.previewDeveloperOrigins = list; else delete config.previewDeveloperOrigins; save(); },
     // The window a pane request came from (main windows and pane popouts; window-registry.cjs), and app-wide notices
     // (the agent revealing a session's preview) to every main window.
     hostWindow: (sender) => windowRegistry.hostWindow(sender),
@@ -2790,6 +2807,31 @@ app.whenReady().then(async () => {
     },
   });
   windowRegistry.onWindowClosed((window) => previewService?.windowClosed(window));
+  try {
+    agenticService = createAgenticService({
+      userDataDir: app.getPath("userData"),
+      // Snapshot every live preview session on demand so the activity center and
+      // audit export see Browser receipts without extra IPC per action.
+      getPreviewStates: () => {
+        if (!previewService) return [];
+        const ids = new Set();
+        try {
+          for (const entry of previewService._previews?.values?.() ?? []) if (entry?.id) ids.add(entry.id);
+        } catch { /* map not ready */ }
+        const states = [];
+        for (const sessionId of ids) {
+          try {
+            const state = previewService.snapshot(sessionId);
+            if (state) states.push({ sessionId, state });
+          } catch { /* closed or not initialized */ }
+        }
+        return states;
+      },
+    });
+  } catch (error) {
+    console.warn(`Agentic service unavailable: ${error?.message ?? error}`);
+    agenticService = null;
+  }
   try { await agentTools.start(); } catch (error) { console.warn(`Agent tools unavailable: ${error?.message ?? error}`); }
   // devtools-mcp/: the chrome-devtools server runs on the same preview tabs (index.cjs). Its proxy starts at the first
   // core spawn (beforeSpawn below), so the definition it computes is in that spawn's environment.
@@ -3407,6 +3449,13 @@ app.whenReady().then(async () => {
       const [realRoot, realFile] = await Promise.all([fs.promises.realpath(root).catch(() => null), fs.promises.realpath(p.path)]);
       if (!realRoot || !pathInside(realRoot, realFile)) throw new Error("The file is outside this session’s folder.");
       return mediaHandles.create(realFile).url;
+    }
+    // Enterprise P2: activity center, workspace policy, audit export, analytics,
+    // model routing, workflow recording/replay, Windows profiles, remote control.
+    if (typeof action === "string" && (action.startsWith("agentic-") || action.startsWith("activity-center-") || action.startsWith("remote-control-"))) {
+      if (!agenticService) throw new Error("The agentic controls aren't ready yet.");
+      if (action === "agentic-workflow-replay" && senderKind !== "primary") throw new Error("Untrusted renderer.");
+      return agenticService.handle(action, p ?? {});
     }
     // The Preview pane (preview-service.cjs validates each action; the sender is the pane's own window).
     if (typeof action === "string" && action.startsWith("preview-")) {
@@ -4845,6 +4894,19 @@ app.whenReady().then(async () => {
   for (const window of otherWindows) loadMainWindow(window).catch(() => {});
   await loadMainWindow(firstWindow);
   flushDeepLinks();
+  // Packaged desktop smoke harness: report readiness only after the first main
+  // window has loaded and the renderer can service IPC.
+  if (process.env.AGENTIC_STUDIO_SMOKE === "1") {
+    const marker = { ready: true, pid: process.pid, version: app.getVersion(), platform: process.platform, at: Date.now() };
+    try {
+      if (process.env.AGENTIC_STUDIO_SMOKE_READY_FILE) {
+        fs.writeFileSync(process.env.AGENTIC_STUDIO_SMOKE_READY_FILE, JSON.stringify(marker), { encoding: "utf8", mode: 0o600 });
+      }
+      console.log("AGENTIC_STUDIO_SMOKE_READY", JSON.stringify(marker));
+    } catch (error) {
+      console.warn("[smoke] readiness marker failed:", error?.message ?? error);
+    }
+  }
   // The window focused at the last quit comes back in front.
   const lastFocusedWindow = windowRegistry.byKey(restoredWindows.focused);
   if (otherWindows.length && lastFocusedWindow && lastFocusedWindow.isVisible()) lastFocusedWindow.focus();
@@ -4898,6 +4960,7 @@ installShutdownHandler(app, {
     menuBar?.dispose();
     // Dev servers get TERM, a moment to exit, then KILL for what is left of their process group (preview-service.cjs).
     const previewsStopped = Promise.resolve(previewService?.dispose()).catch(() => {});
+    try { agenticService?.dispose(); } catch { /* already disposed */ }
     monitorService.dispose();
     scheduleService.dispose();
     localRoutines?.dispose();

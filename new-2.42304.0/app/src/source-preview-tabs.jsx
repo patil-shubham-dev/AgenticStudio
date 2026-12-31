@@ -7,7 +7,7 @@ import { SourceSpinner } from './source-pane-states.jsx';
 import { SourceSettingsButton } from './source-settings-button.jsx';
 import { useTabDragReorder } from './use-tab-drag-reorder.mjs';
 import { tabOverflowLayout, stableIds } from './file-tab-overflow-model.mjs';
-import { PREVIEW_TAB_CAP_TEXT, previewTabCapReached } from './preview-model.mjs';
+import { PREVIEW_TAB_CAP_TEXT, agentActivityStatus, previewTabCapReached } from './preview-model.mjs';
 import { t } from '../electron/i18n/index.mjs';
 
 // Current cf580efe9 ki / c224804cc U / cfe7c4b3b shared view-tab strip.
@@ -23,8 +23,10 @@ function PageIcon({ tab }) {
 function PreviewTab({ tab, selected, onSelect, onClose, onCloseOthers, onExternal, onKeyDown, onPointerDown, overflowed, compact, tight }) {
   const root = useRef(null), [menu, setMenu] = useState(null);
   const closable = !tab.placeholder;
+  const agentState = tab.agentActivity ? agentActivityStatus(tab.agentActivity) : null;
   return <div ref={root} role="presentation" className="source-file-tab spv-tab" data-vtb-id={tab.id} data-preview-tab-id={tab.id}
     data-has-icon={!!tab.url || undefined} data-compact={compact || undefined} data-tight={tight || undefined} data-overflowed={overflowed || undefined} data-selected={selected || undefined} data-popup-open={!!menu || undefined}
+    data-agent-state={agentState || undefined} data-agent-kind={agentState ? tab.agentActivity.kind || undefined : undefined}
     onPointerDown={onPointerDown}
     onMouseDown={event => { if (event.button === 1 || event.button === 2 || event.ctrlKey) event.preventDefault(); }}
     onMouseUp={event => { if (event.button === 1 && closable) { event.preventDefault(); onClose(tab.id); } }}
@@ -37,6 +39,7 @@ function PreviewTab({ tab, selected, onSelect, onClose, onCloseOthers, onExterna
         <span className="source-file-tab-label" data-vtb-label=""><span>{label(tab)}</span></span>
       </div>
     </SourceTooltip>
+    {agentState && <span className="spv-tab-agent" data-state={agentState} aria-hidden="true" />}
     {closable && !compact && <button type="button" tabIndex={-1} aria-label={t('Close tab')} className="source-file-tab-close"
       onMouseDown={event => event.preventDefault()} onClick={() => onClose(tab.id)}><Icon name="X" size={12} /></button>}
     {menu && <SourceMenu.Popup anchor={root.current} point={menu} layer="contextmenu" label={t('Tab actions')} contextMenuGuard="always"

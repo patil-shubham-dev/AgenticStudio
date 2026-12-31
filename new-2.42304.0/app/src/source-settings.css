@@ -225,3 +225,22 @@ html[data-reduce-motion="true"] .ss-settings-dialog, html[data-reduce-motion="tr
 /* c71860c77 xx: a titled group's description sits under its title inside the mb-md header (System › Computer use). */
 .ss-group>h3:has(+ .ss-group-description) { margin-bottom:0; }
 .ss-group-description { margin:2px 0 var(--cds-gap-md,12px); }
+
+/* Browser & Computer controls (enterprise P2 group). */
+.agentic-settings-actions,
+.agentic-settings-inline
+  { display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.agentic-settings-stack { display:flex; flex-direction:column; align-items:flex-start; gap:6px; }
+.agentic-settings-toggle { display:inline-flex; align-items:center; gap:6px; font-size:0.85rem; }
+.agentic-settings-field { display:inline-flex; flex-direction:column; gap:3px; font-size:0.78rem; }
+.agentic-settings-field select,
+.agentic-settings-inline input
+  { font:inherit; min-height:30px; padding:4px 8px; color:var(--cds-text-primary,#1a1a1a); background:var(--cds-bg-control,#f4f4f5); border:1px solid var(--cds-border-subtle,#86868b); border-radius:6px; }
+.agentic-settings-note { font-size:0.78rem; color:var(--cds-text-secondary,#555); }
+html[data-high-contrast="true"] .agentic-settings-field select,
+html[data-high-contrast="true"] .agentic-settings-inline input
+  { border-width:2px; background-image:none; }
+@media (forced-colors: active) {
+  .agentic-settings-field select,
+  .agentic-settings-inline input { border:2px solid CanvasText; background:Canvas; color:CanvasText; }
+}

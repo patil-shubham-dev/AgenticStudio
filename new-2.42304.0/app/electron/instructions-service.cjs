@@ -25,6 +25,8 @@ const path = require("node:path");
 const { samePath } = require("./fs-paths.cjs");
 const { normalizeInstructions, projectInstructionsFor } = require("./prefs/instructions.mjs");
 const { coreForEngine, coreName, coreSupports } = require("./core-registry.mjs");
+const { policyForCore } = require("./instruction-policy.cjs");
+const { compileSections } = require("./prompt-budget.cjs");
 const i18n = require("./i18n/index.mjs");
 
 const PROJECT_FILE = path.posix.join(".code-desktop", "instructions.md");
@@ -119,7 +121,8 @@ function composeInstructions({ prefs, cwd, fileText = "", filePath = null }) {
     if (file) parts.push({ source: "projectFile", path: filePath, chars: file.length });
     if (override) parts.push({ source: "projectOverride", path: entry.root, chars: override.length });
   }
-  let text = blocks.join("\n\n"), truncated = false;
+  const compiled = compileSections(blocks.map((text, index) => ({ source: index === 0 ? "global" : "project", text })), { maxChars: TOTAL_CAP });
+  let text = compiled.text, truncated = compiled.truncated;
   if (text.length > TOTAL_CAP) { text = `${text.slice(0, TOTAL_CAP - TRUNCATED.length - 1)}\n${TRUNCATED}`; truncated = true; }
   return { text, systemPrompt, instructions, parts, chars: text.length, truncated, root: file || override ? root : null };
 }
@@ -252,13 +255,27 @@ function coreInstructionFiles(cwd, { home, env = process.env, fs: fsys = fs, eng
   const spec = coreInstructionSpec(engine, { home, env, fs: fsys });
   if (!spec) return [];
   const stat = (file) => { try { const info = fsys.statSync(file); return info.isFile() ? { exists: true, bytes: info.size } : { exists: false, bytes: 0 }; } catch { return { exists: false, bytes: 0 }; } };
+  // Compatibility discovery can reach one file through case variants or
+  // symlinks. Index each physical instruction file once for accurate context
+  // accounting and to avoid duplicate handoff metadata.
+  const uniqueFiles = () => {
+    const seen = new Set();
+    return files.filter((entry) => {
+      let key = path.resolve(entry.path);
+      try { key = fsys.realpathSync(entry.path); } catch {}
+      if (process.platform === "win32") key = key.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
   // globals: the core reads the first one that exists (none existing: the first is where to create one).
   const global = spec.globals ? spec.globals.find((file) => stat(file).exists) ?? spec.globals[0] : spec.global;
   const files = [{ path: global, scope: "global", ...stat(global) }];
   // extraGlobals: more global files the core reads too, listed when they exist (Qwen: one per context file name).
   for (const file of spec.extraGlobals ?? []) { const info = stat(file); if (info.exists) files.push({ path: file, scope: "global", ...info }); }
   if (spec.rules) files.push(...ruleFiles(spec.rules.global, "global", fsys));
-  if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return files;
+  if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return uniqueFiles();
   if (spec.cwdOnly) {
     // firstMatch: only the first file the core actually reads (one with text; an empty or blank file is skipped).
     for (const name of spec.names) {
@@ -273,7 +290,7 @@ function coreInstructionFiles(cwd, { home, env = process.env, fs: fsys = fs, eng
       }
       files.push({ path: file, scope: "project", ...info });
     }
-    return files;
+    return uniqueFiles();
   }
   if (spec.nearest) {
     // One file: the first match walking up from the session folder, stopping at the git root (else at "/"); a match
@@ -285,7 +302,7 @@ function coreInstructionFiles(cwd, { home, env = process.env, fs: fsys = fs, eng
       if (match) { if (path.resolve(match) !== path.resolve(global)) files.push({ path: match, scope: "project", ...stat(match) }); break; }
       if (dir === root || path.dirname(dir) === dir) break;
     }
-    return files;
+    return uniqueFiles();
   }
   let root = null;
   for (let dir = cwd; ; dir = path.dirname(dir)) {
@@ -308,7 +325,7 @@ function coreInstructionFiles(cwd, { home, env = process.env, fs: fsys = fs, eng
         if (text.trim().length < spec.sparseClaude) add(up("CLAUDE.md"));
       }
     } else for (const name of rest) { const matches = up(name); if (matches.length) { add(matches); break; } }
-    return files;
+    return uniqueFiles();
   }
   for (const dir of chain) for (const name of spec.names) {
     const file = path.join(dir, name), info = stat(file);
@@ -323,7 +340,7 @@ function coreInstructionFiles(cwd, { home, env = process.env, fs: fsys = fs, eng
     const projectRules = path.join(root ?? cwd, spec.rules.project);
     if (path.resolve(projectRules) !== path.resolve(spec.rules.global)) files.push(...ruleFiles(projectRules, "project", fsys));
   }
-  return files;
+  return uniqueFiles();
 }
 
 const MAX_RULE_FILES = 200, MAX_RULE_DEPTH = 8;
@@ -407,6 +424,21 @@ function createInstructionsService({ getConfig, getClient, shell, knownCwd, home
     const cwd = knownCwd(p.cwd);
     switch (p.op) {
       case "preview": return preview(cwd);
+      case "diagnostics": {
+        const engine = runningEngine(getClient());
+        const composed = composeFor(prefs(), cwd, { home, fs: fsys });
+        const nativeFiles = coreInstructionFiles(cwd, { home, fs: fsys, engine });
+        const policy = policyForCore(engine);
+        return {
+          cwd,
+          engine,
+          instructionOwner: policy.promptOwner,
+          clonePrompt: { chars: composed.chars, estimatedTokens: Math.ceil(composed.chars / 4), parts: composed.parts, truncated: composed.truncated },
+          nativeFiles: nativeFiles.map((file) => ({ path: file.path, scope: file.scope, bytes: file.bytes, estimatedTokens: Math.ceil(file.bytes / 4), rule: file.rule === true, paths: file.paths ?? null })),
+          nativePromptSuppressed: policy.nativePromptSuppressed,
+          skills: policy.skills,
+        };
+      }
       case "system-prompt": {
         // The exact system prompt the DeepSeek core assembles for this project with the saved
         // settings (harness codeDesktop/systemPrompt/preview), plus its built-in default.
