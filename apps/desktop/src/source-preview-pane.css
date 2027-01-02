@@ -109,9 +109,12 @@ html[data-reduce-motion="true"] .spv-agent-activity,html[data-reduce-motion="tru
 .spv-receipt-copy small,.spv-receipt time { color:var(--cds-text-muted); font-size:10px; }
 @keyframes spv-takeover-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes spv-takeover-pulse { from { transform: scale(.55); opacity: .8; } to { transform: scale(1.5); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .spv-takeover, .spv-takeover-mark span { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .spv-takeover, .spv-takeover-mark span, .spv-receipts-popover { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .spv-developer-mode { animation: none; } }
-html[data-reduce-motion="true"] .spv-developer-mode { animation:none; }
+html[data-reduce-motion="true"] .spv-developer-mode,
+html[data-reduce-motion="true"] .spv-takeover,
+html[data-reduce-motion="true"] .spv-takeover-mark span,
+html[data-reduce-motion="true"] .spv-receipts-popover { animation:none; }
 /* Source ie hides secondary navigation below its 320px container breakpoint.
    CDS Button's local display rule otherwise wins over the imported .hidden utility. */
 .spv-pane .source-settings-button.hidden { display: none; }

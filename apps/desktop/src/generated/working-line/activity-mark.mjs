@@ -6,7 +6,7 @@ import { clsx as l } from "../view-tabs/vendor-frame-DfPJ1QmD.js";
 import { ky as f, useActivityMarks as p } from "./activity-marks.mjs";
 import { Z as _, M as g } from "./activity-sprites.mjs";
 import { Wc as d, ls as u } from "./media-query.mjs";
-import { NT as m } from "./shared-frame.mjs";
+import { NT as m, Nm as Rm } from "./shared-frame.mjs";
 import {
   useCallback as c,
   useRef as i,
@@ -132,19 +132,7 @@ function V() {
         : N;
 }
 function H() {
-  let [e, t] = n(!1);
-  return (
-    o(() => {
-      let e = window.matchMedia("(prefers-reduced-motion: reduce)"),
-        n = () => t(e.matches);
-      return (
-        n(),
-        e.addEventListener("change", n),
-        () => e.removeEventListener("change", n)
-      );
-    }, []),
-    e
-  );
+  return Rm();
 }
 function U({
   mode: e,
@@ -215,7 +203,8 @@ function U({
     Y = V?.kind === "cont" ? V.introFrame : 0,
     X = e === "nodes" ? b.at : void 0;
   o(() => {
-    let t = f.current;
+    let t = f.current,
+      own = null;
     if (!G || !t) return;
     let { frameCount: n, speed: r } = G,
       i =
@@ -225,7 +214,7 @@ function U({
       s = a - o;
     if (
       (u ||
-        (M = {
+        (own = M = {
           mode: e,
           stage: b,
           index: v,
@@ -250,7 +239,7 @@ function U({
       t.style.transform = `translateY(-${(100 / n) * o}%)`;
       let e = setTimeout(l, r);
       return () => {
-        ((c = !1), clearTimeout(e));
+        ((c = !1), clearTimeout(e), u || (M === own && (M = null)));
       };
     }
     let d = z(
@@ -266,13 +255,13 @@ function U({
       },
     );
     if (typeof d?.finished?.then != "function") {
-      (d?.cancel(), u || (M = null), P(!0));
+      (d?.cancel(), u || (M === own && (M = null)), P(!0));
       return;
     }
     return (
       d.finished.then(l).catch(() => {}),
       () => {
-        ((c = !1), d.cancel());
+        ((c = !1), d.cancel(), u || (M === own && (M = null)));
       }
     );
   }, [G, v, W, q, J, Y, X, K, b, e, u]);

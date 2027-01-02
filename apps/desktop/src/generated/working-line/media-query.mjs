@@ -4,15 +4,46 @@ import { useSyncExternalStore as b, useCallback as y } from "react";
 function Di(e, t) {
   let n = y(
       (n) => {
-        let r = (t ?? window).matchMedia(e);
-        return (
-          r.addEventListener("change", n),
-          () => r.removeEventListener("change", n)
-        );
+        let r = (t ?? window).matchMedia(e),
+          i = t ?? window,
+          o = null,
+          s = null;
+        r.addEventListener("change", n);
+        if (e === "(prefers-reduced-motion: reduce)") {
+          s = () => n();
+          i.addEventListener("local-motion-change", s);
+          let d = (i.document ?? (typeof document < "u" ? document : null))
+            ?.documentElement;
+          typeof MutationObserver == "function" &&
+            d &&
+            ((o = new MutationObserver(s)),
+            o.observe(d, {
+              attributes: !0,
+              attributeFilter: ["data-reduce-motion", "data-local-motion"],
+            }));
+        }
+        return () => {
+          r.removeEventListener("change", n);
+          s && i.removeEventListener("local-motion-change", s);
+          o?.disconnect();
+        };
       },
       [e, t],
     ),
-    r = y(() => (t ?? window).matchMedia(e).matches, [e, t]);
+    r = y(() => {
+      let n = t ?? window,
+        r = n.matchMedia(e).matches;
+      if (e === "(prefers-reduced-motion: reduce)") {
+        let e = (n.document ?? (typeof document < "u" ? document : null))
+            ?.documentElement,
+          i = e?.getAttribute?.("data-reduce-motion") === "true" ||
+            e?.getAttribute?.("data-local-motion") === "reduce" ||
+            e?.dataset?.reduceMotion === "true" ||
+            e?.dataset?.localMotion === "reduce";
+        i && (r = !0);
+      }
+      return r;
+    }, [e, t]);
   return b(n, r, () => !1);
 }
 function os(e) {

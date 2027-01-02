@@ -703,6 +703,160 @@ export async function runSlicer(cfg, { check = false, dryRun = false } = {}) {
     const entry = manifest.modules.find(m => m.target === file);
     if (entry) entry.sha256 = sha(text);
   }
+  // Host fix (reduced motion + module state): the original activity mark reads only the OS media query and keeps its
+  // animation state in a module-level `M` that outlived unmounts/mode switches. Use the generated shared-frame
+  // reduced-motion hook (OS + html[data-reduce-motion]) and clear M when the sprite effect settles or unmounts.
+  // media-query Di() is the generic media-query hook used by the count tween; for the reduced-motion query it also
+  // tracks the in-app attribute/event so the tween jumps to its final value under Settings → Motion → Reduce.
+  {
+    const patches = {
+      'activity-mark.mjs': [
+        ['import { NT as m } from "./shared-frame.mjs";',
+          'import { NT as m, Nm as Rm } from "./shared-frame.mjs";'],
+        [`function H() {
+  let [e, t] = n(!1);
+  return (
+    o(() => {
+      let e = window.matchMedia("(prefers-reduced-motion: reduce)"),
+        n = () => t(e.matches);
+      return (
+        n(),
+        e.addEventListener("change", n),
+        () => e.removeEventListener("change", n)
+      );
+    }, []),
+    e
+  );
+}`, `function H() {
+  return Rm();
+}`],
+        [`  o(() => {
+    let t = f.current;
+    if (!G || !t) return;`, `  o(() => {
+    let t = f.current,
+      own = null;
+    if (!G || !t) return;`],
+        [`      (u ||
+        (M = {
+          mode: e,
+          stage: b,
+          index: v,
+          sheetKey: W,
+          startedAt: performance.now() - o * r,
+          frameCount: n,
+          speed: r,
+        }),
+      typeof t.animate != "function")`, `      (u ||
+        (own = M = {
+          mode: e,
+          stage: b,
+          index: v,
+          sheetKey: W,
+          startedAt: performance.now() - o * r,
+          frameCount: n,
+          speed: r,
+        }),
+      typeof t.animate != "function")`],
+        [`      let e = setTimeout(l, r);
+      return () => {
+        ((c = !1), clearTimeout(e));
+      };`, `      let e = setTimeout(l, r);
+      return () => {
+        ((c = !1), clearTimeout(e), u || (M === own && (M = null)));
+      };`],
+        [`    if (typeof d?.finished?.then != "function") {
+      (d?.cancel(), u || (M = null), P(!0));
+      return;
+    }`, `    if (typeof d?.finished?.then != "function") {
+      (d?.cancel(), u || (M === own && (M = null)), P(!0));
+      return;
+    }`],
+        [`    return (
+      d.finished.then(l).catch(() => {}),
+      () => {
+        ((c = !1), d.cancel());
+      }
+    );`, `    return (
+      d.finished.then(l).catch(() => {}),
+      () => {
+        ((c = !1), d.cancel(), u || (M === own && (M = null)));
+      }
+    );`],
+      ],
+      'media-query.mjs': [
+        [`function Di(e, t) {
+  let n = y(
+      (n) => {
+        let r = (t ?? window).matchMedia(e);
+        return (
+          r.addEventListener("change", n),
+          () => r.removeEventListener("change", n)
+        );
+      },
+      [e, t],
+    ),
+    r = y(() => (t ?? window).matchMedia(e).matches, [e, t]);
+  return b(n, r, () => !1);
+}`, `function Di(e, t) {
+  let n = y(
+      (n) => {
+        let r = (t ?? window).matchMedia(e),
+          i = t ?? window,
+          o = null,
+          s = null;
+        r.addEventListener("change", n);
+        if (e === "(prefers-reduced-motion: reduce)") {
+          s = () => n();
+          i.addEventListener("local-motion-change", s);
+          let d = (i.document ?? (typeof document < "u" ? document : null))
+            ?.documentElement;
+          typeof MutationObserver == "function" &&
+            d &&
+            ((o = new MutationObserver(s)),
+            o.observe(d, {
+              attributes: !0,
+              attributeFilter: ["data-reduce-motion", "data-local-motion"],
+            }));
+        }
+        return () => {
+          r.removeEventListener("change", n);
+          s && i.removeEventListener("local-motion-change", s);
+          o?.disconnect();
+        };
+      },
+      [e, t],
+    ),
+    r = y(() => {
+      let n = t ?? window,
+        r = n.matchMedia(e).matches;
+      if (e === "(prefers-reduced-motion: reduce)") {
+        let e = (n.document ?? (typeof document < "u" ? document : null))
+            ?.documentElement,
+          i = e?.getAttribute?.("data-reduce-motion") === "true" ||
+            e?.getAttribute?.("data-local-motion") === "reduce" ||
+            e?.dataset?.reduceMotion === "true" ||
+            e?.dataset?.localMotion === "reduce";
+        i && (r = !0);
+      }
+      return r;
+    }, [e, t]);
+  return b(n, r, () => !1);
+}`],
+      ],
+    };
+    for (const [file, list] of Object.entries(patches)) {
+      let text = files[file];
+      if (typeof text !== 'string') throw Error(`${file}: missing from the extraction`);
+      for (const [from, to] of list) {
+        const count = text.split(from).length - 1;
+        if (count !== 1) throw Error(`${file}: host patch target occurs ${count} times, expected 1: ${JSON.stringify(from.slice(0, 70))}`);
+        text = text.replace(from, to);
+      }
+      files[file] = text;
+      const entry = manifest.modules.find(m => m.target === file);
+      if (entry) entry.sha256 = sha(text);
+    }
+  }
   for (const st of [...state.values()].filter(st => st.spec.verbatim).sort((a, b) => (a.spec.target < b.spec.target ? -1 : 1))) {
     files[st.spec.target] = st.bytes;
     manifest.modules.push({ target: st.spec.target, source: st.spec.source, sourceSha256: sha(st.bytes), sha256: sha(st.bytes), referenceVersion, verbatim: true,

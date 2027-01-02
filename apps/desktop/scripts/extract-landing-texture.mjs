@@ -89,6 +89,108 @@ function vendorImport(file, alias, src) {
   return target;
 }
 
+// Host fixes to the emitted layer.mjs, applied after formatting and asserted against the formatted original so a
+// changed reference declaration stops extraction instead of silently dropping the fix.
+//  - WebGL context loss now prevents default (allowing restoration), stays hidden while lost, and invokes the
+//    component's restore callback when webglcontextrestored arrives so Me can rebuild the renderer.
+//  - Me creates the texture on the first reveal (not while initially hidden), keeps that instance stopped while it
+//    is hidden and resumes it when shown again, and remounts the texture on context restoration instead of leaving a
+//    destroyed instance behind after hide-before-ready.
+function layerPatch(text, label, from, to) {
+  const count = text.split(from).length - 1;
+  if (count !== 1) throw Error(`layer.mjs host patch ${label}: target occurs ${count} times, expected 1`);
+  return text.replace(from, to);
+}
+export function applyLayerPatches(text) {
+  text = layerPatch(text, 'createLandingTexture signature',
+    'function je(e, t) {',
+    'function je(e, t, onRestore) {');
+  text = layerPatch(text, 'context loss and restoration',
+    `        ke = () => {
+          ((C = !0),
+            (S = !1),
+            y?.kill(),
+            (x.canvas.style.visibility = "hidden"),
+            Oe());
+        };
+      (n.addEventListener("blur", Y),
+        n.addEventListener("focus", Y),
+        r.addEventListener("visibilitychange", Y),
+        x.canvas.addEventListener("webglcontextlost", ke),
+        g.push(Oe, () => x.canvas.removeEventListener("webglcontextlost", ke)));`,
+    `        restore = () => {
+          (x.canvas.removeEventListener("webglcontextrestored", restore),
+            onRestore?.());
+        },
+        ke = (event) => {
+          (event?.preventDefault?.(),
+            (C = !0),
+            (S = !1),
+            y?.kill(),
+            (x.canvas.style.visibility = "hidden"),
+            Oe(),
+            x.canvas.addEventListener("webglcontextrestored", restore, {
+              once: !0,
+            }));
+        };
+      (n.addEventListener("blur", Y),
+        n.addEventListener("focus", Y),
+        r.addEventListener("visibilitychange", Y),
+        x.canvas.addEventListener("webglcontextlost", ke),
+        g.push(
+          Oe,
+          () => x.canvas.removeEventListener("webglcontextlost", ke),
+          () => x.canvas.removeEventListener("webglcontextrestored", restore),
+        ));`);
+  text = layerPatch(text, 'LandingTextureLayer lifecycle',
+    `function Me({ shown: i, animate: a, onGone: o }) {
+  let c = t(null),
+    l = t(null),
+    [u, f] = e(!1),
+    [p] = e(i);
+  (r(() => {
+    let e = c.current;
+    if (!e || !p) return;
+    let t = je(e, () => f(!0));
+    return (
+      (l.current = t),
+      () => {
+        ((l.current = null), t?.destroy());
+      }
+    );
+  }, [p]),
+    r(() => {
+      (l.current?.setRunning(i && a),
+        !i && !u && (l.current?.destroy(), (l.current = null)));
+    }, [i, a, u]),`,
+    `function Me({ shown: i, animate: a, onGone: o }) {
+  let c = t(null),
+    l = t(null),
+    [u, f] = e(!1),
+    [p, q] = e(!1),
+    [g, h] = e(0);
+  (r(() => {
+    i && q(!0);
+  }, [i]),
+    r(() => {
+      if (!p) return;
+      let e = c.current;
+      if (!e) return;
+      let t = je(e, () => f(!0), () => h((e) => e + 1));
+      return (
+        (l.current = t),
+        t.setRunning(i && a),
+        () => {
+          (l.current === t && (l.current = null), t?.destroy());
+        }
+      );
+    }, [p, g]),
+    r(() => {
+      l.current?.setRunning(i && a);
+    }, [i, a, u]),`);
+  return text;
+}
+
 export async function extractLandingTexture({ check = false } = {}) {
   const cache = new Map();
   const emitted = []; // modules already generated in this run: { spec, src }
@@ -182,7 +284,8 @@ export async function extractLandingTexture({ check = false } = {}) {
     const performanceImport = spec.target === 'layer.mjs'
       ? 'import { landingRenderViewport, configureLandingPerformance, createLandingFrameLoop } from "../../landing-texture-performance.mjs";\n' : '';
     const performanceSetup = spec.target === 'layer.mjs' ? '\nconfigureLandingPerformance(f);\n' : '';
-    const text = await format(`${header}${performanceImport}${importText}\n${blocks.join('\n')}${performanceSetup}\n${exportText}\n`, { parser: 'babel' });
+    let text = await format(`${header}${performanceImport}${importText}\n${blocks.join('\n')}${performanceSetup}\n${exportText}\n`, { parser: 'babel' });
+    if (spec.target === 'layer.mjs') text = applyLayerPatches(text);
     files[spec.target] = text;
     manifest.modules.push({
       target: spec.target, source: spec.source, sourceSha256: sha(src.bytes), sha256: sha(text), referenceVersion,

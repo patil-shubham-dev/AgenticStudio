@@ -1045,7 +1045,7 @@ function ke(e, t) {
 function Ae(e, t) {
   return c(() => t(), { win: e, timeout: Te, fallbackDelay: 0 });
 }
-function je(e, t) {
+function je(e, t, onRestore) {
   let n = i(e);
   if (!n || !Oe(n)) return null;
   let r = e.ownerDocument,
@@ -1281,18 +1281,30 @@ function je(e, t) {
             n.removeEventListener("focus", Y),
             r.removeEventListener("visibilitychange", Y));
         },
-        ke = () => {
-          ((C = !0),
+        restore = () => {
+          (x.canvas.removeEventListener("webglcontextrestored", restore),
+            onRestore?.());
+        },
+        ke = (event) => {
+          (event?.preventDefault?.(),
+            (C = !0),
             (S = !1),
             y?.kill(),
             (x.canvas.style.visibility = "hidden"),
-            Oe());
+            Oe(),
+            x.canvas.addEventListener("webglcontextrestored", restore, {
+              once: !0,
+            }));
         };
       (n.addEventListener("blur", Y),
         n.addEventListener("focus", Y),
         r.addEventListener("visibilitychange", Y),
         x.canvas.addEventListener("webglcontextlost", ke),
-        g.push(Oe, () => x.canvas.removeEventListener("webglcontextlost", ke)));
+        g.push(
+          Oe,
+          () => x.canvas.removeEventListener("webglcontextlost", ke),
+          () => x.canvas.removeEventListener("webglcontextrestored", restore),
+        ));
     };
   return (
     g.push(ke(n, () => void b())),
@@ -1310,21 +1322,26 @@ function Me({ shown: i, animate: a, onGone: o }) {
   let c = t(null),
     l = t(null),
     [u, f] = e(!1),
-    [p] = e(i);
+    [p, q] = e(!1),
+    [g, h] = e(0);
   (r(() => {
-    let e = c.current;
-    if (!e || !p) return;
-    let t = je(e, () => f(!0));
-    return (
-      (l.current = t),
-      () => {
-        ((l.current = null), t?.destroy());
-      }
-    );
-  }, [p]),
+    i && q(!0);
+  }, [i]),
     r(() => {
-      (l.current?.setRunning(i && a),
-        !i && !u && (l.current?.destroy(), (l.current = null)));
+      if (!p) return;
+      let e = c.current;
+      if (!e) return;
+      let t = je(e, () => f(!0), () => h((e) => e + 1));
+      return (
+        (l.current = t),
+        t.setRunning(i && a),
+        () => {
+          (l.current === t && (l.current = null), t?.destroy());
+        }
+      );
+    }, [p, g]),
+    r(() => {
+      l.current?.setRunning(i && a);
     }, [i, a, u]),
     r(() => {
       if (i) return;

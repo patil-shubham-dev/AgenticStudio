@@ -17,6 +17,7 @@
     "package:win:signed": "npm run build && node scripts/package-win-signed.mjs",
     "smoke:desktop": "node scripts/packaged-desktop-smoke.mjs",
     "smoke:desktop:preflight": "node scripts/packaged-desktop-smoke.mjs --preflight",
+    "smoke:animation": "node scripts/packaged-animation-smoke.mjs",
     "test:install:win": "node scripts/win-install-smoke.mjs",
     "check:chrome-bridge": "electron scripts/chrome-bridge-check.mjs",
     "office:live-smoke": "node scripts/office-live-smoke.mjs"

@@ -23,7 +23,8 @@ export function createLandingFrameLoop(win, draw, options = {}) {
   const doc = win.document;
   let running = false, dead = false, frame, drawing = false;
   let elapsed = 0, previous = 0, nextFrame, stalls = 0, late = [];
-  const allowed = () => running && !dead && !doc.hidden && doc.hasFocus() && (options.allowed?.() ?? true);
+  const drawable = () => !dead && !doc.hidden && doc.hasFocus();
+  const allowed = () => running && drawable() && (options.allowed?.() ?? true);
   const cancel = () => {
     if (frame !== undefined) win.cancelAnimationFrame(frame);
     frame = undefined;
@@ -60,7 +61,7 @@ export function createLandingFrameLoop(win, draw, options = {}) {
   win.addEventListener('focus', refresh);
   win.addEventListener('blur', refresh);
   return {
-    redraw: () => { if (!dead) draw(elapsed / 1000); },
+    redraw: () => { if (drawable()) draw(elapsed / 1000); },
     setRunning: value => { running = value; refresh(); },
     refresh,
     kill: () => { dead = true; cancel(); },

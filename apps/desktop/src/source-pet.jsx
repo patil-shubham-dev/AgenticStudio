@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import animationData from "../public/reference/clawd-laptop.json";
 import { clawdClassName, clawdReplayButtonClassName } from "./generated/code-start/pet.mjs";
+import { useReducedMotion } from "./use-reduced-motion.js";
 import "./source-composer.css";
 
 let playerPromise;
@@ -16,50 +17,37 @@ export function SourcePet({ replayToken, listeningLoop = false, className = "" }
   const animation = useRef(null);
   const previousToken = useRef(replayToken);
   const [ready, setReady] = useState(false);
-  const [reduceMotion, setReduceMotion] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.localMotion === "reduce");
-
-  useEffect(() => {
-    const media = matchMedia("(prefers-reduced-motion: reduce)");
-    const change = () => setReduceMotion(media.matches || document.documentElement.dataset.localMotion === "reduce");
-    change();
-    window.addEventListener("local-motion-change", change);
-    media.addEventListener("change", change);
-    return () => { media.removeEventListener("change", change); window.removeEventListener("local-motion-change", change); };
-  }, []);
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
     let canceled = false;
     let instance;
-    let onComplete;
+    let onReady;
     setReady(false);
     loadPlayer().then((player) => {
       if (canceled || !container.current) return;
       instance = player.loadAnimation({
         container: container.current,
         renderer: "svg",
-        // Drive the loop explicitly. This avoids a stale Lottie loop flag
-        // when the composer is reused after switching surfaces.
-        loop: false,
-        autoplay: !reduceMotion,
+        // Single loop control: Lottie's own loop flag, kept in sync with `listeningLoop` below.
+        loop: listeningLoop && !reduceMotion,
+        autoplay: !reduceMotion && !document.hidden,
         animationData: structuredClone(animationData),
       });
       animation.current = instance;
-      const onReady = () => {
+      onReady = () => {
         if (canceled) return;
         if (reduceMotion) instance.goToAndStop(Math.max(instance.totalFrames - 1, 0), true);
+        else if (document.hidden) instance.pause();
         setReady(true);
       };
-      onComplete = () => {
-        if (!canceled && listeningLoop && !reduceMotion && !document.hidden) instance.goToAndPlay(0, true);
-      };
       instance.addEventListener("DOMLoaded", onReady);
-      instance.addEventListener("complete", onComplete);
       if (instance.isLoaded) onReady();
     }).catch(() => { /* Keep the decorative slot empty if the asset cannot load. */ });
     return () => {
       canceled = true;
       if (instance) {
-        if (onComplete) instance.removeEventListener("complete", onComplete);
+        if (onReady) instance.removeEventListener("DOMLoaded", onReady);
         instance.destroy();
       }
       if (animation.current === instance) animation.current = null;
@@ -70,7 +58,26 @@ export function SourcePet({ replayToken, listeningLoop = false, className = "" }
     const instance = animation.current;
     if (!instance) return;
     instance.loop = listeningLoop && !reduceMotion;
-    if (instance.loop && instance.isPaused) instance.goToAndPlay(0, true);
+    if (instance.loop && instance.isPaused && !document.hidden) instance.goToAndPlay(0, true);
+  }, [listeningLoop, reduceMotion, ready]);
+
+  useEffect(() => {
+    const syncVisibility = () => {
+      const instance = animation.current;
+      if (!instance || reduceMotion) return;
+      if (document.hidden) {
+        instance.pause();
+        return;
+      }
+      if (!instance.isPaused) return;
+      const total = instance.totalFrames ?? 0;
+      const atEnd = total > 0 && instance.currentFrame >= total - 1;
+      if (atEnd && !listeningLoop) return;
+      if (atEnd) instance.goToAndPlay(0, true);
+      else instance.play();
+    };
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => document.removeEventListener("visibilitychange", syncVisibility);
   }, [listeningLoop, reduceMotion, ready]);
 
   useEffect(() => {

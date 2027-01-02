@@ -153,7 +153,7 @@
       "target": "media-query.mjs",
       "source": "shared-25-DP8p7i1Z.js",
       "sourceSha256": "95798a1e8673c9732df2b7b8d5cbbbdec5e7ca53f9582ca16125dcccea565049",
-      "sha256": "1e9cfb1a3f51e8710063fb649a4323799b9c28e608632154e9db68cc0f59ea64",
+      "sha256": "6c4dd1cc5ab693f83e2c877856a7c4f1c5dd77a36556fca46b8d8a40fc98b3e5",
       "referenceVersion": "2.42304.0",
       "bindings": [
         {
@@ -2807,7 +2807,7 @@
       "target": "activity-mark.mjs",
       "source": "c05970c42-Dye5Z-ab.js",
       "sourceSha256": "90e4111aa3de9429c7966e2f631cb8f845c73a5d432d74f168348b1f56db6706",
-      "sha256": "891c42207bbdb6624ca50ffba98b6497540c4cd76683f7a55e13eb28ad9cbe1e",
+      "sha256": "ed1e508afa9cfa439a3f7c8208eb05b17a7d4a36ff8d33a6947cb0995c1ce03f",
       "referenceVersion": "2.42304.0",
       "bindings": [
         {
